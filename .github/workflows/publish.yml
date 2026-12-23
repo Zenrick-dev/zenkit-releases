@@ -1,0 +1,91 @@
+name: publish
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "package/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Require npm 11.5.1 or newer for Trusted Publishing
+        run: |
+          npm --version
+          node -e 'const v = process.argv[1].split(".").map(Number); const ok = v[0] > 11 || (v[0] === 11 && (v[1] > 5 || (v[1] === 5 && v[2] >= 1))); if (!ok) { console.error("npm " + process.argv[1] + " is older than 11.5.1"); process.exit(1); }' "$(npm --version)"
+
+      - name: Check package manifest
+        run: node scripts/check-package.mjs package
+
+      - name: Check whether this version is already on npm
+        id: registry
+        run: |
+          name=$(node -p "require('./package/package.json').name")
+          version=$(node -p "require('./package/package.json').version")
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          set +e
+          out=$(npm view "$name@$version" version 2>"$RUNNER_TEMP/npm-view.err")
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ] && [ "$out" = "$version" ]; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          elif [ "$status" -ne 0 ] && grep -q 'E404' "$RUNNER_TEMP/npm-view.err"; then
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          else
+            cat "$RUNNER_TEMP/npm-view.err" >&2
+            echo "npm registry lookup failed (status $status, output '$out'); not publishing" >&2
+            exit 1
+          fi
+
+      - name: Skip, version already published
+        if: steps.registry.outputs.published == 'true'
+        run: echo "::notice::${{ steps.registry.outputs.name }}@${{ steps.registry.outputs.version }} is already on npm; nothing to publish."
+
+      - name: Publish
+        if: steps.registry.outputs.published == 'false'
+        working-directory: package
+        run: npm publish --access public --ignore-scripts
+
+      - name: Wait until npm shows the new version
+        if: steps.registry.outputs.published == 'false'
+        env:
+          NAME: ${{ steps.registry.outputs.name }}
+          VERSION: ${{ steps.registry.outputs.version }}
+        run: |
+          for attempt in $(seq 1 12); do
+            out=$(npm view "$NAME@$VERSION" version 2>/dev/null || true)
+            if [ "$out" = "$VERSION" ]; then
+              echo "$NAME@$VERSION is visible on npm"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::$NAME@$VERSION was not visible on npm after about 60 seconds"
+          exit 1
