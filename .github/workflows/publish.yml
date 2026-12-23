@@ -18,7 +18,7 @@ jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       id-token: write
       contents: read
@@ -73,19 +73,21 @@ jobs:
         working-directory: package
         run: npm publish --access public --ignore-scripts
 
-      - name: Wait until npm shows the new version
+      - name: Wait until the new version can be downloaded
         if: steps.registry.outputs.published == 'false'
         env:
           NAME: ${{ steps.registry.outputs.name }}
           VERSION: ${{ steps.registry.outputs.version }}
         run: |
-          for attempt in $(seq 1 12); do
-            out=$(npm view "$NAME@$VERSION" version 2>/dev/null || true)
-            if [ "$out" = "$VERSION" ]; then
-              echo "$NAME@$VERSION is visible on npm"
+          # npm can list a version minutes before its tarball is served.
+          url="https://registry.npmjs.org/$NAME/-/${NAME##*/}-$VERSION.tgz"
+          for attempt in $(seq 1 80); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$url" || true)
+            if [ "$code" = "200" ]; then
+              echo "$NAME@$VERSION can be downloaded"
               exit 0
             fi
-            sleep 5
+            sleep 15
           done
-          echo "::error::$NAME@$VERSION was not visible on npm after about 60 seconds"
+          echo "::error::$NAME@$VERSION could not be downloaded after about 20 minutes"
           exit 1
