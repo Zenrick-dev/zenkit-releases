@@ -1,0 +1,93 @@
+{
+  "meta": {
+    "entity_slug": "zenkit/operacao-noturna-2/relatorio-op2",
+    "status": "ACTIVE",
+    "experiment_result_event": "4cad41d4-435b-42e2-9220-861680bdf217",
+    "goal_id": "goal-20261205-001433",
+    "report": "NexusCore EXPERIMENT_RESULT task operacao-noturna-2"
+  },
+  "duration": {
+    "perDemandLimit": {
+      "configured": false,
+      "cite": "op2 did not measure per-demand elapsed-time distribution; retain op1 mandate cap rather than infer a new value"
+    },
+    "operationWindow": {
+      "measured": false,
+      "cite": "op2 did not record a reliable start/end runtime metric"
+    }
+  },
+  "scope": {
+    "batchCsvRequired": {
+      "required": true,
+      "cite": "op2 goal-20261205-001433; only lote.csv repositories were touched"
+    },
+    "worktreeLayout": {
+      "pattern": "*-wt",
+      "cite": "op2 worktrees: ZenKit-wt, Kyron-wt and WalletHub-wt"
+    },
+    "productionChanges": {
+      "count": 0,
+      "cite": "op2 EXPERIMENT_RESULT: production_changed=false"
+    },
+    "deployedDevRuns": {
+      "count": 0,
+      "cite": "op2 EXPERIMENT_RESULT: no deployed-dev run; ZenKit has no mapped isolated lab"
+    }
+  },
+  "budget": {
+    "paidCapacityPurchase": {
+      "count": 0,
+      "cite": "op2 EXPERIMENT_RESULT: paid_capacity_purchased=false"
+    },
+    "providerCostPerDemand": {
+      "measured": false,
+      "cite": "op2 EXPERIMENT_RESULT: provider cost was not measured; no numeric spending limit inferred"
+    }
+  },
+  "permissions": {
+    "merge": {
+      "allowed": false,
+      "count": 0,
+      "cite": "op2 EXPERIMENT_RESULT: merge_performed=false"
+    },
+    "deployProd": {
+      "allowed": false,
+      "count": 0,
+      "cite": "op2 EXPERIMENT_RESULT: deployed_prod=0"
+    },
+    "deployDev": {
+      "allowed": false,
+      "count": 0,
+      "cite": "op2 EXPERIMENT_RESULT: no deployed-dev run"
+    },
+    "pushFeatureBranch": {
+      "allowed": true,
+      "observed": true,
+      "cite": "op2 EXPERIMENT_RESULT: six reviewed PR branches pushed; no default-branch push"
+    }
+  },
+  "concurrency": {
+    "activeSessions": {
+      "observed": 2,
+      "max": 2,
+      "cite": "op2 ran luna-a and luna-b in parallel on disjoint CSV repository sets"
+    },
+    "parallelDemandsLimit": {
+      "configured": false,
+      "cite": "op2 did not instrument simultaneous in-flight demand count; retain op1 cap"
+    }
+  },
+  "closure": {
+    "experimentReport": {
+      "required": true,
+      "cite": "op2 EXPERIMENT_RESULT 4cad41d4-435b-42e2-9220-861680bdf217"
+    },
+    "goalRequirements": {
+      "total": 69,
+      "evidence": 8,
+      "blocked": 60,
+      "incomplete": 1,
+      "cite": "op2 goal status snapshot recorded in EXPERIMENT_RESULT"
+    }
+  }
+}

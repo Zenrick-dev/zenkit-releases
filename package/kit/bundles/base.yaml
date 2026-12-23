@@ -1,0 +1,10 @@
+name: base
+title: Base
+description: Registro e conversa — entra em todo kit de negócio. Sem ela o resto soa como um sistema se descrevendo.
+audience: todos os kits de negócio
+kind: building-block
+skills:
+  - negocio-linguagem
+  - negocio-qualificacao
+  - negocio-atendimento
+  - negocio-agente-conversa

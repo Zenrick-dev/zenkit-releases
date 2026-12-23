@@ -1,0 +1,18 @@
+name: web-ui
+title: Web & UI
+description: Front, design, mobile, i18n, SEO.
+audience: quem constrói interface
+kind: building-block
+skills:
+  - nextjs-react-expert
+  - tailwind-patterns
+  - frontend-design
+  - web-design-guidelines
+  - ui-ux-pro-max
+  - mobile-design
+  - i18n-localization
+  - seo-fundamentals
+agents:
+  - frontend-specialist
+  - mobile-developer
+  - seo-specialist

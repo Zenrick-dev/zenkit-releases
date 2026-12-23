@@ -1,0 +1,21 @@
+name: core
+title: Core
+description: Planejar, verificar, isolar, revisar. Entra em todo kit de engenharia.
+audience: quem constrói software
+kind: building-block
+skills:
+  - plan-writing
+  - entrega-com-agentes
+  - verify-changes
+  - systematic-debugging
+  - simplify-code
+  - clean-code
+  - tdd-workflow
+  - testing-patterns
+  - code-review-checklist
+  - code-review-graph
+  - git-worktrees
+  - lint-and-validate
+agents:
+  - debugger
+  - explorer-agent

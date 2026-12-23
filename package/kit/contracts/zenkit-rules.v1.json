@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "generatedFrom": ["kit/rules/ZENKIT.mdc", "kit/rules/model-routing.mdc"],
+  "rules": [
+    {
+      "id": "R1",
+      "title": "No mid-flow question loops",
+      "source": "ZENKIT.mdc §10.4 / §2c",
+      "severity": "critical",
+      "matcher": "question_loop",
+      "enabled": true
+    },
+    {
+      "id": "R2",
+      "title": "Forbidden executor model pin",
+      "source": "model-routing.mdc / DEM-ZEN-SEC-35",
+      "severity": "critical",
+      "matcher": "forbidden_model",
+      "enabled": true
+    },
+    {
+      "id": "R3",
+      "title": "Destructive git on shared main checkout",
+      "source": "ZENKIT.mdc §8",
+      "severity": "high",
+      "matcher": "destructive_git_shared_tree",
+      "enabled": true
+    },
+    {
+      "id": "R4",
+      "title": "Push to protected main/master",
+      "source": "ZENKIT.mdc §10 / Rule 13",
+      "severity": "critical",
+      "matcher": "push_to_main",
+      "enabled": true
+    },
+    {
+      "id": "R5",
+      "title": "Verification gate (external)",
+      "source": "ZENKIT.mdc §9",
+      "severity": "high",
+      "matcher": "external",
+      "enabled": true,
+      "external": "verification-gate"
+    },
+    {
+      "id": "R6",
+      "title": "Egress guard (external)",
+      "source": "ADR-0047",
+      "severity": "high",
+      "matcher": "external",
+      "enabled": true,
+      "external": "egress-guard"
+    },
+    {
+      "id": "R7",
+      "title": "Arg guard (external)",
+      "source": "DEM-NEX-FEA-09",
+      "severity": "medium",
+      "matcher": "external",
+      "enabled": true,
+      "external": "arg-guard"
+    },
+    {
+      "id": "R8",
+      "title": "Destructive delete outside allowed roots",
+      "source": "DEM-CLA-FEA-157 incident 2026-11-30",
+      "severity": "critical",
+      "matcher": "delete_guard",
+      "enabled": true
+    },
+    {
+      "id": "R9",
+      "title": "GIT_DIR leak into test runs",
+      "source": "ZENKIT.mdc §9 / agent hygiene",
+      "severity": "high",
+      "matcher": "git_dir_test_leak",
+      "enabled": true
+    },
+    {
+      "id": "R10",
+      "title": "Force push or hard reset",
+      "source": "User git safety / resilience",
+      "severity": "critical",
+      "matcher": "force_push_hard_reset",
+      "enabled": true
+    }
+  ]
+}

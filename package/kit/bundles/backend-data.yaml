@@ -1,0 +1,14 @@
+name: backend-data
+title: Backend & Data
+description: API, banco, Node, Python, Rust.
+audience: quem constrói o servidor
+kind: building-block
+skills:
+  - api-patterns
+  - database-design
+  - nodejs-best-practices
+  - python-patterns
+  - rust-pro
+agents:
+  - backend-specialist
+  - database-architect

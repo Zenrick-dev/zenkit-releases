@@ -1,0 +1,11 @@
+name: security
+title: Security
+description: Varredura e tática ofensiva de revisão — não é kit de ataque.
+audience: quem revisa segurança de código próprio
+kind: building-block
+skills:
+  - vulnerability-scanner
+  - red-team-tactics
+agents:
+  - security-auditor
+  - penetration-tester

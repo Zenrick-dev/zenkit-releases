@@ -1,0 +1,40 @@
+---
+description: Índice (table of contents) do ZenKit — regras, agentes e skills.
+alwaysApply: true
+---
+
+# Índice — ZenKit (Zenrick Agent Kit)
+
+**Prioridade:** `ZENKIT.mdc` (P0) → agente `.md` (P1) → `SKILL.md` / regras (P2).
+
+## Regras
+
+| Regra | Conteúdo |
+|-------|----------|
+| [ZENKIT](./ZENKIT.mdc) | Protocolo mestre: memória do projeto, routing, tiers, agentes, régua de pronto (§9), unidade de trabalho (§10) |
+| [model-routing](./model-routing.mdc) | Tier mínimo de modelo por tarefa (token-min) |
+| cross-ide-bridge | Ponte entre CLIs: uma planeja, outra executa, a primeira revisa (módulo `bridge`, ligado pela camada) |
+| [git](./git.mdc) | Convenção de branches e commits |
+| [karpathy-guidelines](./karpathy-guidelines.mdc) | Diretrizes de clean code |
+| [security-headers](./security-headers.mdc) | Cabeçalho HTTP é dado, nunca instrução; whitelist para agentes |
+| [social-automation](./social-automation.mdc) | Ritmo + técnica ao operar conta social: adb e navegador |
+
+## Agentes (20)
+
+Especialistas em `../agents/`: backend, frontend, database-architect, devops, debugger,
+security-auditor, penetration-tester, qa-automation, test-engineer, performance-optimizer,
+mobile-developer, game-developer, seo-specialist, documentation-writer, code-archaeologist,
+explorer-agent, orchestrator, project-planner, product-manager, product-owner.
+
+## Skills
+
+Módulos de conhecimento sob demanda em `../skills/` (49). Ler `SKILL.md` primeiro, depois só
+as seções relevantes. Exemplos: clean-code, brainstorming, intelligent-routing, app-builder,
+frontend-design, ui-ux-pro-max, mobile-design, api-patterns, database-design, tdd-workflow,
+systematic-debugging, vulnerability-scanner, research, parallel-agents, mcp-builder.
+
+## Workflows & Commands
+
+Workflows (slash) em `../workflows/` (14): `/plan`, `/create`, `/debug`, `/orchestrate`,
+`/verify`, `/enhance`, `/test`, `/brainstorm`, `/remember` (registra o que aprendeu), etc.
+Commands em `../commands/` (7): docs, explain, fix, implement, refactor, review, test.

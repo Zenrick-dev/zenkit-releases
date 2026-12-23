@@ -1,0 +1,19 @@
+{
+  "name": "zenkit",
+  "owner": {
+    "name": "Zenrick"
+  },
+  "description": "Recortes do ZenKit. Gere os pacotes com: zenkit generate --plugins",
+  "plugins": [
+    {
+      "name": "zenkit-engenharia",
+      "source": "./plugins/kit-engenharia/claude",
+      "description": "Core + orquestração multi-provider. O eixo caro para desenvolvedor — as assinaturas são as dele."
+    },
+    {
+      "name": "zenkit-lite",
+      "source": "./plugins/kit-lite/claude",
+      "description": "Porta de entrada. Conversa e preço. Sem fiscal, sem LGPD, sem clínica."
+    }
+  ]
+}

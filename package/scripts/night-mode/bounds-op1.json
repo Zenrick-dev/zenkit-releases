@@ -1,0 +1,84 @@
+{
+  "meta": {
+    "entity_slug": "zenkit/operacao-noturna-1/relatorio-op1",
+    "experiment_result_event": "d9d20297",
+    "nexus_knowledge_id": "b5bcebd5-1ed7-49b5-a2eb-54078c8632d7",
+    "operator_report": "~/.zenkit/noite-relatorio.md"
+  },
+  "duration": {
+    "maxDemandMinutes": {
+      "max": 90,
+      "cite": "mandato-noturno.md §0 (teto por demanda); operacao-noturna-1 encerrou com demandas grandes demais fora da janela (noite-relatorio.md §Não iniciadas)"
+    },
+    "stallMinutes": {
+      "max": 20,
+      "cite": "mandato-noturno.md §0 (worker sem progresso); discriminar-turno.mjs alinhado ao operador"
+    },
+    "minDiskFreeGb": {
+      "min": 15,
+      "cite": "mandato-noturno.md §0; op-1 medição C: 36→33 GB (~/.zenkit/noite-relatorio.md Resumo)"
+    }
+  },
+  "scope": {
+    "sharedDeployedDev": {
+      "allowed": false,
+      "cite": "op-1: não há ambiente dev compartilhado; stack volátil por demanda (noite-relatorio.md Resumo, Lições)"
+    },
+    "prodTouch": {
+      "allowed": false,
+      "cite": "op-1: Prod não tocada (knowledge relatorio-op1; noite-relatorio.md)"
+    },
+    "zenkitLabDeployScript": {
+      "present": false,
+      "cite": "kit/modules/nexuscore/sections/mapa-deploy.md: ZenKit sem laboratório isolado (demais serviços DEM-NEX-FEA-257)"
+    }
+  },
+  "budget": {
+    "paidCapacityPurchase": {
+      "allowed": false,
+      "cite": "mandato-noturno.md §0 (limite de consumo); op-1 rejeitou exigem execução paga (noite-relatorio.md Não iniciadas)"
+    },
+    "providerSpendWithoutCeiling": {
+      "allowed": false,
+      "cite": "op-1b: Tavola recusa convocação sem Custo máximo (noite-1b-relatorio.md Auditoria); op-1 não rodou mesa real BUG-273 (custo)"
+    }
+  },
+  "permissions": {
+    "interactiveQuestionTools": {
+      "allowed": false,
+      "cite": "mandato-noturno.md §1 (question/AskUserQuestion proibidos)"
+    },
+    "workerMerge": {
+      "allowed": false,
+      "cite": "mandato-noturno.md §2 contrato de handoff (workers: não merge); op-1 mergeou com autoridade da flagship, não do worker"
+    },
+    "workerDeployProd": {
+      "allowed": false,
+      "cite": "mandato-noturno.md §2; op-1 aguardando produção separado de merge"
+    },
+    "workerDeployDev": {
+      "allowed": false,
+      "cite": "mandato-noturno.md §2; validação deployed-dev foi da sessão mandatada, não delegada sem supervisão"
+    }
+  },
+  "concurrency": {
+    "maxParallelDemands": {
+      "max": 2,
+      "cite": "mandato-noturno.md §0 (implementação simultânea até 2)"
+    },
+    "maxMergePerRepo": {
+      "max": 1,
+      "cite": "mandato-noturno.md §0 e §2 (integração uma por vez por repositório)"
+    }
+  },
+  "closure": {
+    "volatileStackTeardown": {
+      "required": true,
+      "cite": "op-1: todas as stacks voláteis derrubadas (noite-relatorio.md)"
+    },
+    "finalReportRequired": {
+      "required": true,
+      "cite": "mandato-noturno.md §16; op-1 relatório ~/.zenkit/noite-relatorio.md"
+    }
+  }
+}

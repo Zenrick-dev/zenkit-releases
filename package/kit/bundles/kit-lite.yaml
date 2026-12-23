@@ -1,0 +1,9 @@
+name: kit-lite
+title: Kit Lite
+description: Porta de entrada. Conversa e preço. Sem fiscal, sem LGPD, sem clínica.
+audience: quem já usa Cursor ou Claude Code
+kind: storefront
+includes:
+  - base
+skills:
+  - negocio-preco

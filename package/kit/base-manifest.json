@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "layer": "base",
+  "description": "ZenKit base layer: Nexus communication models and protocols only (native to the org). Specialized skills, agents, workflows, and domain rules live in separate optional kit packages.",
+  "components": [
+    "zenkit-bridge",
+    "auth",
+    "board",
+    "session",
+    "host",
+    "events",
+    "handoff"
+  ],
+  "modules": [
+    "kit/modules/bridge",
+    "kit/modules/nexuscore"
+  ],
+  "separatePackages": {
+    "layer": "kits",
+    "description": "Optional skill and rule bundles distributed separately from the base communication layer.",
+    "source": "kit/bundles"
+  }
+}

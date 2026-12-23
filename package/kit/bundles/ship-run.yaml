@@ -1,0 +1,16 @@
+name: ship-run
+title: Ship & Run
+description: Deploy, servidor, observabilidade, aposentar.
+audience: quem coloca no ar e tira do ar
+kind: building-block
+skills:
+  - deployment-procedures
+  - server-management
+  - bash-linux
+  - powershell-windows
+  - performance-profiling
+  - observability-and-instrumentation
+  - deprecation-and-migration
+agents:
+  - devops-engineer
+  - performance-optimizer

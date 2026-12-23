@@ -1,0 +1,8 @@
+name: kit-engenharia
+title: Kit Engenharia
+description: Core + orquestração multi-provider. O eixo caro para desenvolvedor — as assinaturas são as dele.
+audience: desenvolvedor, time de engenharia
+kind: storefront
+includes:
+  - core
+  - agent-building

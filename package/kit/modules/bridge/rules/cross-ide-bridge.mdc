@@ -1,0 +1,76 @@
+---
+description: Ponte 3-vias do ZenKit (Kyron ↔ Claude ↔ Cursor) via MCP zenkit-bridge, com estado no NexusCore.
+alwaysApply: false
+globs:
+---
+
+# Ponte 3-vias (Kyron ↔ Claude ↔ Cursor)
+
+> Requer o MCP `zenkit-bridge` e `ZENKIT_BRIDGE_ENABLED` ≠ `false`.
+> **Estado durável vive no NexusCore** (handoffs, leases §22, eventos) — nunca em `.json` local.
+
+## Os três motores
+
+| Motor | Papel |
+|-------|-------|
+| **Kyron** | brain-leader: estratégia, orquestração, roadmap |
+| **Claude** | planejamento + revisão |
+| **Cursor** | executor padrão (leitura e escrita em massa; `composer-2.5`) |
+
+## Quando usar a ponte
+
+| Situação | Ação |
+|----------|------|
+| Estratégia/roadmap/multi-agente | `classify_and_route` → `delegate-kyron` |
+| Build/refactor complexo sem plano | `classify_and_route` → se `plan`, planeja no Claude **antes de qualquer código** |
+| Plano pronto (`ready_for_execute`) e usuário quer implementar | `execute-cursor` → `dispatch_handoff` (Cursor `composer-2.5` por padrão) |
+| Fix simples, pergunta, 1 arquivo | **não** usar a ponte (`answer`) |
+| MCP indisponível | fallback `/plan` em [workflows/plan.md](../workflows/plan.md), registrar erro como evento |
+
+## Sequência obrigatória (tarefas complexas)
+
+1. `classify_and_route` com o prompt → decisão `{action, modelTier, nextEngine}`.
+2. Se `plan` → abrir handoff (`open`) — claim de lease §22, estado `planning` no NexusCore.
+3. Reportar ao usuário o plano e o slug do handoff.
+4. Após aprovação/execução → `advance` (`executing` → `done`/`failed`) e `close` (release do lease).
+5. Se `delegate-kyron` → handoff ao Kyron com `record_event` (KYRON_DELEGATE).
+
+## Execução (obrigatória)
+
+Depois de `gate_dispatch` = `dispatch` (ou quando o plano já está pronto), o condutor chama
+`dispatch_handoff` **sem** `mode` quando o plano já tem critérios claros; o bridge roteia
+planos ambíguos para `draft` e grava `draft_decision` (DEM-ZEN-FEA-161). Poll em `dispatch_status`
+com `waitSeconds: 50` até `status` ≠ `running`. O flagship (tier de modelo, não cargo) está
+**proibido** de digitar o código à mão nesse caso: revisa `diff` + `diffGate` e chama
+`close_handoff`; o merge da branch `zenkit/<slug>` é do cargo nomeado na ordem ou do coordenador
+(§2a), nunca de quem é o autor.
+
+## Eficiência de tokens
+
+O Router escolhe o tier mínimo (ver [model-routing.mdc](./model-routing.mdc)). Notas curtas
+entre motores usam o canal de mensagens leve (não o caminho pesado de execução).
+
+## Ambiente
+
+| Variável | Uso |
+|----------|-----|
+| `ZENKIT_ROOT` | raiz do projeto consumidor |
+| `ZENKIT_KIT_ROOT` | raiz do ZenKit quando `.cursor`/`.claude` é symlinkado |
+| `ZENKIT_BRIDGE_ENABLED` | `false` desliga o roteamento automático |
+| `CURSOR_API_KEY` / login `cursor-agent` | auth do Cursor CLI (sessão ou key) |
+| `ZENKIT_EXECUTOR` | `cursor` (padrão), `claude` ou `opencode-go` |
+| `ZENKIT_WORKTREE_ROOT` | raiz dos worktrees isolados (default `~/.cache/zenkit/worktrees`) |
+| `ZENKIT_DISPATCH_TIMEOUT_SECONDS` | timeout do executor no dispatch (default 1800) |
+| `ZENKIT_DISPATCH_AMBIGUITY` | `off` desliga o roteamento draft/write automático (default: classificador ativo) |
+| `CLAUDE_CODE_BIN` | binário Claude CLI (default `claude`) |
+| `NEXUS_MCP_URL` | endpoint do NexusCore (estado/handoff) |
+
+## Segurança
+
+- Nunca commitar chaves no `mcp.json`; usar `${env:CURSOR_API_KEY}`.
+- Não logar prompts completos nem secrets de tool results (regra 8/9 globais).
+
+## Referência
+
+- Pacote: [packages/zenkit-bridge/README.md](../../packages/zenkit-bridge/README.md)
+- Contrato: [docs/adr/0001-zenkit-contract.md](../../docs/adr/0001-zenkit-contract.md)

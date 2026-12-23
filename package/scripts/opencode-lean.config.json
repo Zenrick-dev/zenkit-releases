@@ -1,0 +1,6 @@
+{
+  "essentialMcps": ["nexuscore", "zenkit-bridge"],
+  "pure": true,
+  "disableExternalSkills": true,
+  "dedupedSkillsDir": null
+}

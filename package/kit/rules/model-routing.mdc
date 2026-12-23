@@ -1,0 +1,93 @@
+---
+description: Política de roteamento de modelos do ZenKit — tier mínimo por tipo de tarefa (eficiência de tokens).
+alwaysApply: true
+---
+
+# Roteamento de Modelos (ZenKit)
+
+Eficiência de tokens é requisito de projeto (ADR-0001 guard-rail #4): escolher sempre o
+**tier mínimo suficiente** para chegar a boa conclusão. O Router (`@zenrick/zenkit-bridge`)
+aplica esta política automaticamente.
+
+## Tiers (mais barato → mais capaz)
+
+| Tier | Quando |
+| --- | --- |
+| **haiku** | respostas diretas, perguntas factuais, classificação trivial |
+| **sonnet** | planejamento, implementação, refatoração, debug estruturado |
+| **opus** | estratégia/orquestração, roadmap, decisões arquiteturais multi-domínio |
+
+Regra: o Router parte do piso da ação e sobe **no máximo um tier** quando detecta sinais de
+complexidade (architect/migrate/multi-agent/roadmap). Nunca desce silenciosamente.
+
+## Configuração do bridge (`zenkit-bridge`)
+
+- **Planejamento (Claude):** `ZENKIT_CLAUDE_MODEL` (default: tier `sonnet`; `opus` se complexo).
+- **Execução (Cursor SDK):** modelo de execução rápido travado; override só via arquivo local
+  gitignored (`allowModelOverride: true`).
+
+## Cursor — política de custo (obrigatória)
+
+No Cursor, ZenKit usa **somente `composer-2.5`** nos agentes e no runner, salvo
+o operador humano pedir outro id **pelo nome, neste turno**.
+
+- Runner (`cursor-agent` / `CursorRunner` / `cursor-exec`): `--model composer-2.5`.
+- **Agentes** em `.cursor/agents/*.md`: `model: composer-2.5` — o gerador
+  (`scripts/generate.mjs`) **força** esse valor em todo emit Cursor. Subagentes
+  (`Task` / `explorer-agent` / etc.) herdam o frontmatter; por isso o pin no
+  agente é tão obrigatório quanto o do runner.
+- Fonte em `kit/agents/`: use `model: inherit` (dual-target Claude) — nunca pin
+  premium no kit.
+- O runner ignora `ZENKIT_CURSOR_MODEL`: somente `composer-2.5` é autorizado.
+  Flagship (Fable, Opus, Sonnet, frontier) no executor **só** se o operador
+  humano nomeou o id neste turno. O agente condutor não se autoriza sozinho.
+
+## Teto de custo (obrigatório)
+
+Para providers cobrados por
+token (OpenCode Go, Claude API, etc.), modelo **barato** deve custar **≤ $2 por 1M tokens,
+input + output somados** (preços models.dev; inclusivo — exatamente $2.00 passa).
+`composer-2.5` no Cursor roda no plano Cursor, fora desse teto por token. Verifique
+providers per-token com `zenkit-bridge --check-cost`.
+
+| Modelo | Custo/1M (in+out) | Teto? |
+| --- | --- | --- |
+| `openrouter/free` | 0.00 | ✅ dentro (free tier) |
+| `groq/*` (LPU) | 0.00 | ✅ dentro (free tier) |
+| `opencode-go/deepseek-v4.1-flash` | 0.75 | ✅ dentro |
+| `glm-5.3-flash` | 0.65 | ✅ dentro |
+| `mimo-v2.6-flash` | 0.42 | ✅ dentro |
+| `qwen3.7-plus` | 2.00 | ✅ dentro (inclusivo) |
+| `claude-haiku-4-5` | 6.00 | ❌ acima |
+| `gpt-5.6-terra` | 17.50 | ❌ acima |
+| `kimi-k3` | 18.00 | ❌ acima |
+
+### Skills `*-exec` — escritor e investigador
+
+`cursor-exec`, `claude-exec`, `codex-exec` e `gemini-exec` **digitam e investigam**. Default:
+
+| CLI | Default |
+|---|---|
+| **Cursor** | `composer-2.5` — **executor padrão** (leitura e escrita em massa; `cursor-exec` / `dispatch_handoff`) |
+| **OpenCode Go** | `opencode-go/deepseek-v4.1-flash` — provider opcional (só se o humano pedir ou `ZENKIT_EXECUTOR=opencode-go`; `opencode-go-exec`, $0.75/1M) |
+| Claude Code | `haiku` — só quando o humano pedir Claude ou a execução roda em assinatura Claude flat (não por token); $6/1M, acima do teto |
+| Codex | mini/fast (pinado; omitir `-m` pega flagship do vendor) |
+| Gemini CLI | Flash (`gemini-2.5-flash`); Pro só se o humano pedir |
+
+Flagship no processo de exec é proibido a menos que o **operador humano**
+(a pessoa no teclado) tenha pedido esse modelo pelo nome neste turno.
+
+### Proibido no Cursor (hard, kit)
+
+- Pin de `fable` (ou outro flagship) em `kit/agents/` — o gerador **falha**.
+  Não “avisar e seguir”. Pedido pontual do humano no `--model` de um `cursor-exec`
+  é a única exceção, e mesmo assim avise: Fable queima cota included rápido
+  (incidente 2026-07-26).
+
+## Política obrigatória de executores
+
+Somente Codex `gpt-6-luna` com esforço `low`, Claude `claude-haiku-5-5` com esforço `low`, Cursor `composer-2.5` e OpenCode Go `opencode-go/deepseek-v4.1-flash`. Sem fallback para outros modelos ou executores. A indisponibilidade deve falhar explicitamente. Esta regra prevalece sobre preços e exemplos anteriores.
+
+> Onde qualquer exemplo antigo deste arquivo divergir desta política (por exemplo,
+> `deepseek-v4-flash` em vez de `opencode-go/deepseek-v4.1-flash`), a política
+> DEM-ZEN-SEC-35 prevalece.

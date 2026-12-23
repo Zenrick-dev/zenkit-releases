@@ -1,0 +1,69 @@
+---
+description: Ritmo e técnica obrigatórios para operar conta de rede social (Instagram, Facebook, Threads, TikTok) por automação — adb/celular e navegador (Playwright), toques, digitação, publicação, stories.
+alwaysApply: false
+globs:
+---
+
+# Automação de rede social: ritmo obrigatório
+
+> Origem: em 11/10/2026 a conta nova @natal.facil foi suspensa depois de 14 publicações
+> em poucas horas via `adb input tap`, com 1 a 3 s entre toques e sempre a mesma sequência
+> (DEM-NEX-DEB-06).
+
+## Regras (não negociáveis)
+
+1. Conta com **menos de 21 dias**: só o dono opera, à mão. Nenhuma automação.
+2. No máximo **2 publicações a cada 24 h**, e **nunca duas em menos de 4 h**.
+3. Entre ações, pausas de **2 a 15 s** e posições de toque levemente diferentes.
+4. Antes de publicar, uso "à toa" (rolar o feed, ver stories).
+5. A tela "Confirme que você é humano" é **sempre** resolvida pelo dono da conta.
+6. Conta em revisão ou suspensa: não automatizar, não criar outra, não reenviar pedido.
+
+## Como (único caminho aceito)
+
+```
+node <zenkit>/scripts/social-pacer.mjs register --account <conta> --created AAAA-MM-DD   # uma vez
+node <zenkit>/scripts/social-pacer.mjs check  --account <conta>                          # antes de publicar
+node <zenkit>/scripts/social-pacer.mjs tap    --serial <dispositivo> X Y                 # cada toque
+node <zenkit>/scripts/social-pacer.mjs record --account <conta>                          # depois de publicar
+```
+
+`check` recusando = **parar** e avisar o dono. `adb shell input` direto é bloqueado pelo hook
+`social-pacer.mjs hook` (Claude Code PreToolUse/Bash, Cursor beforeShellExecution); fora de rede
+social, prefixe `ZENKIT_ADB_INPUT_OK=1` e diga o motivo.
+
+## Técnica permitida (só depois do portão de idade liberar)
+
+Vale para **qualquer app Meta/social** (Instagram, Facebook, Threads, WhatsApp) e para os dois
+braços de execução. Origem: dry run do composer do Instagram em 17–18/10/2026, celular
+`serenity_global` (Android 15) — o que está abaixo foi medido, não suposto.
+
+### Celular (adb)
+
+- Toque/swipe **somente** por `social-pacer tap|swipe` (pausa 2–15 s + jitter ±6 px).
+- **Nunca** `uiautomator dump` com app Meta em primeiro plano: acorda o `AccessibilityManager`
+  e é sinal clássico de automação. Enxergue a tela por captura:
+  `screencap -p /data/local/tmp/<nome>.png` → `adb pull` → leitura visual.
+- Capturas e temporários **em `/data/local/tmp`**, nunca em `/sdcard`: PNG solto em `/sdcard`
+  entra na galeria e aparece **antes** da foto no seletor do app.
+- **Nunca** `input text`: não digita emoji e é digitador de máquina. Texto entra por área de
+  transferência — escreva em campo editável neutro (ex.: o próprio rodapé do *share sheet* do
+  WhatsApp), copie com `input keycombination 113 29` (Ctrl+A) + `113 31` (Ctrl+C) e cole com
+  `113 50` (Ctrl+V). Confirmar colagem é ler a captura.
+- Alvo (botão, thumbnail, toggle) escolhido **por leitura da captura** — nunca por coordenada
+  fixa memorizada, e nunca antes da tela parar.
+- Uma sessão por app, sem pingue-pongue entre apps no meio do fluxo. Ao abandonar: descarte
+  explícito (no Instagram, "Recomeçar" — **nunca** "Salvar rascunho") e aparelho de volta à home.
+- Nada de `ZENKIT_ADB_INPUT_OK=1` para "só um toquinho": ou passa pelo pacer, ou não se toca.
+
+### Navegador (Playwright / browser-use)
+
+- Perfil **persistente** do Chrome real (`userDataDir`), nunca perfil novo a cada execução;
+  `channel: "chrome"`, `locale`/`timezoneId` batendo com o IP de saída e sem `headless` em app Meta.
+- Disfarce mínimo e honesto: `--disable-blink-features=AutomationControlled`, sem
+  `navigator.webdriver` exposto. **Não** empilhar plugin de stealth que remexe fingerprint.
+- Entrada como gente: `keyboard.type(texto, { delay })`, mouse com trajetória, roda de rolagem
+  real, pausas ociosas entre passos (as mesmas 2–15 s do adb) — nada de `click()` em rajada.
+- **Não** ler a página pelo accessibility tree do app: capture a tela e decida por imagem.
+- Mesmo portão de ritmo da primeira seção (idade, 2/24 h, 4 h entre publicações) e mesma regra:
+  a tela "Confirme que você é humano" quem resolve é o dono.

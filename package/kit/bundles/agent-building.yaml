@@ -1,0 +1,26 @@
+name: agent-building
+title: Agent Building
+description: Orquestrar CLIs do comprador. Exec é escritor/investigador; flagship só se o humano pedir.
+audience: quem vende ou opera agentes
+kind: building-block
+skills:
+  - mcp-builder
+  - mcp-atuacao
+  - skillify
+  - intelligent-routing
+  - memory-system
+  - parallel-agents
+  - entrega-com-agentes
+  - coordinator-mode
+  - provider-orchestration
+  - cursor-exec
+  - claude-exec
+  - codex-exec
+  - gemini-exec
+  - behavioral-modes
+  - context-compression
+  - sequential-thinking
+  - research
+  - brainstorming
+agents:
+  - orchestrator
