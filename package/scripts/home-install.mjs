@@ -19,7 +19,7 @@ import {
   writeFileWithBackup,
 } from "./install-backup.mjs";
 import { generateKit } from "./generate.mjs";
-import { HomeLedger, JOURNAL_FILE, withHomeLedger } from "./home-ledger.mjs";
+import { HomeLedger, JOURNAL_FILE, settleRecordedModes, withHomeLedger } from "./home-ledger.mjs";
 import { kitVersion } from "./product.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -56,17 +56,19 @@ export async function readHomeManifest(homeDir = os.homedir()) {
 const MANIFEST_TMP_PREFIX = "home-install.json.tmp-";
 
 /** Removes temporary manifests a killed run left behind; they never hold the only copy of anything. */
-export async function removeStaleManifestTemps(homeDir = os.homedir()) {
+export async function removeStaleManifestTemps(homeDir = os.homedir(), io = null) {
   const dir = path.dirname(homeInstallManifestPath(homeDir));
+  const readdir = io ? io.readdir : (d) => fs.readdir(d);
+  const rm = io ? io.rm : (p) => fs.rm(p, { force: true });
   let names;
   try {
-    names = await fs.readdir(dir);
+    names = await readdir(dir);
   } catch (err) {
     if (err?.code === "ENOENT") return;
     throw err;
   }
   for (const name of names) {
-    if (name.startsWith(MANIFEST_TMP_PREFIX)) await fs.rm(path.join(dir, name), { force: true });
+    if (name.startsWith(MANIFEST_TMP_PREFIX)) await rm(path.join(dir, name));
   }
 }
 
@@ -146,6 +148,8 @@ export async function runHomeInstall({
   await withHomeLedger(ledger, () =>
     generateKit({ target, homeDir: target, bundle: bundle ?? undefined, layers, backupStamp: stamp }),
   );
+  // Records written by an older build (0666 files) are brought to their target modes.
+  await settleRecordedModes(ledger);
 
   const version = await kitVersion();
   const now = new Date().toISOString();
@@ -166,7 +170,7 @@ export async function runHomeInstall({
   };
   // Write beside the manifest and rename over it: a killed write leaves the old manifest intact.
   const tmp = path.join(path.dirname(manifestPath), `${MANIFEST_TMP_PREFIX}${process.pid}`);
-  await fs.writeFile(tmp, JSON.stringify(manifest, null, 2) + "\n");
+  await fs.writeFile(tmp, JSON.stringify(manifest, null, 2) + "\n", { mode: 0o644 });
   await fs.rename(tmp, manifestPath);
   await fs.rm(homeInstallJournalPath(target), { force: true });
   return { manifest, manifestPath, backupStamp: stamp };

@@ -33,6 +33,7 @@ import { loadBundleFiles, resolveBundle } from "./bundle.mjs";
 import {
   activeLedger,
   beforeRemoveTracked,
+  settleMode,
   copyFileTracked,
   lstatOrNull,
   mkdirTracked,
@@ -90,7 +91,8 @@ dbg("module body loaded");
  */
 async function clearReadOnly(p) {
   const st = await fs.stat(p);
-  await fs.chmod(p, st.isDirectory() ? 0o777 : 0o666);
+  // Owner bits only: clearing the read-only attribute never adds a group or other bit.
+  await fs.chmod(p, st.isDirectory() ? (st.mode & 0o7777) | 0o700 : (st.mode & 0o7777) | 0o200);
   if (!st.isDirectory()) return;
   for (const entry of await fs.readdir(p, { withFileTypes: true })) {
     await clearReadOnly(path.join(p, entry.name));
@@ -236,14 +238,15 @@ async function writeJson(file, obj) {
 async function copyFileMaybeBackup(src, dst, backupStamp) {
   const raw = await fs.readFile(src, "utf8");
   await writeFileWithBackup(dst, raw, backupStamp ?? null);
-  await fs.chmod(dst, 0o666);
 }
 
 async function copyTree(src, dst, backupStamp = null, { skip = null } = {}) {
+  const prevDir = await lstatOrNull(dst);
   await mkdirTracked(dst, { recursive: true });
   // Dest dirs must stay writable: SOURCE dirs can carry READONLY, which would
-  // make the next run's cleanup hit EPERM on Windows.
-  await fs.chmod(dst, 0o755);
+  // make the next run's cleanup hit EPERM on Windows. Owner bits only, so a 0700
+  // folder stays private and a 0500 folder becomes writable by its owner while installed.
+  await settleMode(dst, "dir", { created: prevDir === null });
   for (const entry of await fs.readdir(src, { withFileTypes: true })) {
     if (skip?.has(entry.name)) continue;
     const s = path.join(src, entry.name);
@@ -252,7 +255,6 @@ async function copyTree(src, dst, backupStamp = null, { skip = null } = {}) {
     else if (backupStamp) await copyFileMaybeBackup(s, d, backupStamp);
     else {
       await copyFileTracked(s, d);
-      await fs.chmod(d, 0o666);
     }
   }
 }

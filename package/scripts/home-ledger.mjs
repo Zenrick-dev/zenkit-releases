@@ -121,8 +121,8 @@ export class HomeLedger {
     // The journal lives in this folder, so its own creation is recorded right after it is made.
     const stateDir = path.join(this.home, STATE_DIR);
     if (!(await lstatOrNull(stateDir))) {
-      await fs.mkdir(stateDir);
-      this.records[STATE_DIR] = { existedBefore: false, kind: "dir", backup: null, originalSha256: null, sha256: null };
+      await fs.mkdir(stateDir, { mode: 0o700 });
+      this.records[STATE_DIR] = { existedBefore: false, kind: "dir", backup: null, originalSha256: null, sha256: null, mode: 0o700 };
       this.journal({ op: "rec", rel: STATE_DIR, entry: this.records[STATE_DIR] });
     }
     this.terminateTornLine();
@@ -140,11 +140,11 @@ export class HomeLedger {
       if (err?.code === "ENOENT") return;
       throw err;
     }
-    if (raw.length > 0 && raw[raw.length - 1] !== 0x0a) appendFileSync(this.journalPath, "\n");
+    if (raw.length > 0 && raw[raw.length - 1] !== 0x0a) appendFileSync(this.journalPath, "\n", { mode: 0o644 });
   }
 
   journal(event) {
-    appendFileSync(this.journalPath, JSON.stringify(event) + "\n");
+    appendFileSync(this.journalPath, JSON.stringify(event) + "\n", { mode: 0o644 });
   }
 
   rel(abs) {
@@ -183,6 +183,8 @@ export class HomeLedger {
     await this.guard(rel);
     const st = await lstatOrNull(abs);
     const entry = { existedBefore: st !== null, kind: null, backup: null, originalSha256: null, sha256: null };
+    // The original mode comes back on uninstall; links carry no mode of their own.
+    if (st && !st.isSymbolicLink()) entry.mode = st.mode & 0o7777;
     if (st?.isSymbolicLink()) {
       entry.kind = "link";
       entry.target = await fs.readlink(abs);
@@ -194,8 +196,8 @@ export class HomeLedger {
       const data = await fs.readFile(abs);
       entry.originalSha256 = sha256Of(data);
       entry.backup = `${BACKUP_ROOT}/${this.stamp}/${rel}`;
-      await this.mkdirs(path.dirname(path.join(this.home, entry.backup)));
-      await fs.writeFile(path.join(this.home, entry.backup), data);
+      await this.mkdirs(path.dirname(path.join(this.home, entry.backup)), 0o700);
+      await fs.writeFile(path.join(this.home, entry.backup), data, { mode: 0o600 });
       const copied = await sha256File(path.join(this.home, entry.backup));
       if (copied !== entry.originalSha256) throw new Error(`cópia do original não confere: ${rel}`);
     }
@@ -219,12 +221,14 @@ export class HomeLedger {
     const data = await fs.readFile(abs);
     const current = sha256Of(data);
     if (current === entry.sha256 || current === entry.originalSha256 || current === entry.pending?.sha256) return;
+    // The same content already kept for this path in this run: one copy, one listing.
+    if (this.edits.some((e) => e.rel === rel && e.sha256 === current)) return;
     let backup = `${BACKUP_ROOT}/${this.stamp}/${rel}`;
     for (let n = 1; await lstatOrNull(path.join(this.home, backup)); n++) {
       backup = `${BACKUP_ROOT}/${this.stamp}/${rel}.${n}`;
     }
-    await this.mkdirs(path.dirname(path.join(this.home, backup)));
-    await fs.writeFile(path.join(this.home, backup), data);
+    await this.mkdirs(path.dirname(path.join(this.home, backup)), 0o700);
+    await fs.writeFile(path.join(this.home, backup), data, { mode: 0o600 });
     if ((await sha256File(path.join(this.home, backup))) !== current) {
       throw new Error(`cópia da edição do usuário não confere: ${rel}`);
     }
@@ -235,9 +239,9 @@ export class HomeLedger {
 
   /**
    * Writes data at abs atomically. The pending hash and the temporary file are journaled
-   * before the temporary file exists; it is written beside the target and renamed over it;
-   * only then is the new hash committed. Until the rename the target keeps its previous
-   * content, which the record still holds in sha256, so an interrupted run is recognised.
+   * before the temporary file exists; the temporary file is created already at the final mode,
+   * written beside the target and renamed over it; only then is the new hash committed. Until
+   * the rename the target keeps its previous content, which the record still holds in sha256.
    */
   async write(abs, data) {
     const rel = this.rel(abs);
@@ -246,19 +250,20 @@ export class HomeLedger {
     const entry = this.records[rel] ?? (await this.recordNew(rel));
     const st = await lstatOrNull(abs);
     if (st?.isSymbolicLink()) throw new Error(`não escreve através de link: ${rel}`);
+    await settleMode(path.dirname(abs), "dir", { ledger: this });
+    const mode = targetMode("file", st, entry, st === null);
     const tmpRel = `${rel}${TEMP_SUFFIX}${process.pid}`;
     entry.kind = "file";
     entry.pending = { tmp: tmpRel, sha256: sha256Of(data) };
     this.journal({ op: "rec", rel, entry });
     const tmpAbs = path.join(this.home, tmpRel);
-    await fs.writeFile(tmpAbs, data);
-    if (st?.isFile()) {
-      await fs.chmod(tmpAbs, st.mode & 0o777);
-      // A read-only target is cleared before the rename, as the generator does, then restored.
-      if (!(st.mode & 0o200)) await fs.chmod(abs, 0o666);
-    }
+    await fs.writeFile(tmpAbs, data, { mode });
+    await fs.chmod(tmpAbs, mode);
+    // A read-only target (Windows) gets its owner write bit back only to be replaced.
+    if (st?.isFile() && !(st.mode & 0o200)) await fs.chmod(abs, (st.mode & 0o7777) | 0o200);
     await fs.rename(tmpAbs, abs);
-    if (st?.isFile() && !(st.mode & 0o200)) await fs.chmod(abs, st.mode & 0o777);
+    const after = await fs.stat(abs);
+    if ((after.mode & 0o7777) !== mode) await fs.chmod(abs, mode);
     entry.sha256 = entry.pending.sha256;
     entry.pending = null;
     this.journal({ op: "rec", rel, entry });
@@ -284,8 +289,11 @@ export class HomeLedger {
     return entry;
   }
 
-  /** Creates folders one by one, recording each one this run creates before it is made. */
-  async mkdirs(dir) {
+  /**
+   * Creates folders one by one, recording each one this run creates before it is made.
+   * A created folder gets the mode given (0755 by default, 0700 for backups), exactly.
+   */
+  async mkdirs(dir, mode = 0o755) {
     const rel = this.rel(dir);
     await this.guard(`${rel}/_`);
     const created = [];
@@ -299,13 +307,15 @@ export class HomeLedger {
       const prev = this.records[r];
       // A placeholder for a path that did not exist yet (kind null) is ours to make into a folder.
       if (!prev || (prev.kind === null && !prev.existedBefore)) {
-        this.records[r] = { existedBefore: false, kind: "dir", backup: null, originalSha256: null, sha256: null };
+        // The mode is recorded so a later sweep of older records leaves it alone.
+        this.records[r] = { existedBefore: false, kind: "dir", backup: null, originalSha256: null, sha256: null, mode };
         this.journal({ op: "rec", rel: r, entry: this.records[r] });
       } else if (prev.kind === "link" && !prev.dirCreated) {
         prev.dirCreated = true;
         this.journal({ op: "rec", rel: r, entry: prev });
       }
-      await fs.mkdir(d);
+      await fs.mkdir(d, { mode });
+      await fs.chmod(d, mode);
     }
   }
 
@@ -326,21 +336,74 @@ export class HomeLedger {
   }
 }
 
+const OWNER_BITS = { file: 0o200, dir: 0o700 };
+const DEFAULT_MODE = { file: 0o644, dir: 0o755 };
+
+/**
+ * The mode a path ends with. ZenKit never adds a group or other bit. A new path gets the
+ * default. A path that existed keeps its recorded original mode plus the owner bits. A record
+ * without a mode (written by an older build) drops the group and other write bits.
+ */
+export function targetMode(kind, st, entry, created) {
+  if (created || !st) return DEFAULT_MODE[kind];
+  if (entry?.existedBefore && typeof entry.mode === "number") return (entry.mode | OWNER_BITS[kind]) & 0o7777;
+  return (((st.mode & 0o7777) & ~0o022) | OWNER_BITS[kind]) & 0o7777;
+}
+
+/** Sets abs to its target mode when it differs, recording the original first when a ledger is active. */
+export async function settleMode(abs, kind, { created = false, ledger = activeLedger() } = {}) {
+  const st = await lstatOrNull(abs);
+  if (!st || st.isSymbolicLink()) return;
+  if (ledger && samePath(abs, ledger.home)) return;
+  if (ledger) await ledger.snapshot(abs);
+  const entry = ledger ? ledger.records[ledger.rel(abs)] : undefined;
+  const want = targetMode(kind, st, entry, created);
+  if ((st.mode & 0o7777) !== want) await fs.chmod(abs, want);
+}
+
+/**
+ * Brings the records an older build wrote to their target modes (0.7.2 left our files at 0666).
+ * Only paths whose content is still the one ZenKit wrote are touched.
+ */
+export async function settleRecordedModes(ledger) {
+  for (const [rel, entry] of Object.entries(ledger.records)) {
+    if (typeof entry.mode === "number" || (entry.kind !== "file" && entry.kind !== "dir")) continue;
+    const abs = path.join(ledger.home, rel);
+    const st = await lstatOrNull(abs);
+    if (!st || st.isSymbolicLink()) continue;
+    if (entry.kind === "file") {
+      if (!st.isFile() || !entry.sha256 || (await sha256File(abs)) !== entry.sha256) continue;
+    } else if (!st.isDirectory()) {
+      continue;
+    }
+    const want = targetMode(entry.kind, st, entry, false);
+    if ((st.mode & 0o7777) !== want) await fs.chmod(abs, want);
+  }
+}
+
 export async function writeFileTracked(abs, data) {
   const ledger = activeLedger();
-  if (!ledger) return fs.writeFile(abs, data);
+  if (!ledger) {
+    const prev = await lstatOrNull(abs);
+    await fs.writeFile(abs, data, { mode: DEFAULT_MODE.file });
+    return settleMode(abs, "file", { created: prev === null, ledger: null });
+  }
   return ledger.write(abs, data);
 }
 
 export async function copyFileTracked(src, dst) {
   const ledger = activeLedger();
-  if (!ledger) return fs.copyFile(src, dst);
+  if (!ledger) {
+    const prev = await lstatOrNull(dst);
+    await fs.copyFile(src, dst);
+    return settleMode(dst, "file", { created: prev === null, ledger: null });
+  }
   return ledger.write(dst, await fs.readFile(src));
 }
 
 export async function mkdirTracked(dir) {
   const ledger = activeLedger();
-  if (!ledger) return fs.mkdir(dir, { recursive: true });
+  if (!ledger) return fs.mkdir(dir, { recursive: true, mode: DEFAULT_MODE.dir });
   return ledger.mkdirs(dir);
 }
 
