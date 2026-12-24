@@ -1,6 +1,6 @@
 {
   "name": "@zenrick/zenkit",
-  "version": "0.8.4",
+  "version": "0.8.5",
   "license": "Apache-2.0",
   "description": "Agentes, skills e regras para assistentes de IA (Cursor, Claude Code, Codex, Gemini CLI), com camadas privadas por pessoa. npx @zenrick/zenkit init",
   "author": "Zenrick",
@@ -42,6 +42,8 @@
     "!scripts/*.sh",
     "!kit/skills/**/tests/",
     "!scripts/fixtures/",
+    "!scripts/model-eval*.mjs",
+    "!scripts/dispatch-tasks.mjs",
     "!scripts/zenkit-daemon-task.cmd",
     "!scripts/**/*.Tests.ps1",
     "!scripts/**/*.test.mjs",
@@ -59,6 +61,7 @@
     "doctor:self-test": "scripts/doctor.self-test.sh",
     "content-gate": "test -f .content-denylist && ! grep -rilEf .content-denylist kit || echo 'no denylist; skipping'",
     "validate:skills": "node scripts/validate-skills.mjs",
+    "skill-eval:check": "node scripts/skill-eval.mjs check",
     "validate:skills:self-test": "scripts/validate-skills.self-test.sh",
     "validate:bundles": "node scripts/validate-bundles.mjs",
     "validate:bundles:self-test": "scripts/validate-bundles.self-test.sh",
@@ -70,7 +73,7 @@
     "plugin-bridge:install": "node scripts/plugin-bridge-sync.mjs --install",
     "test:package": "node --test scripts/packaged-kit.test.mjs",
     "test:all": "bash scripts/quality.sh",
-    "test:scripts": "node --test scripts/batch-scoreboard.test.mjs scripts/mandate-lint.test.mjs scripts/check-deps-models.test.mjs scripts/social-pacer.test.mjs scripts/discriminar-turno.test.mjs scripts/generate.test.mjs scripts/validate-paths.test.mjs scripts/ruleset-core.test.mjs scripts/layers.test.mjs scripts/layer-remote.test.mjs scripts/continuidade-mandato.test.mjs scripts/avaliar-vigilancia-mandato.test.mjs scripts/cli-entry.test.mjs scripts/night-mode.test.mjs scripts/plugin-bridge-sync.test.mjs scripts/doctor-hooks.test.mjs scripts/home-install.test.mjs scripts/init-backup.test.mjs scripts/opencode-lean.test.mjs scripts/mcp-reaper/plan.test.mjs scripts/window-guard/cli.test.mjs scripts/rule-contract-pre-push.test.mjs scripts/rule-contract-report.test.mjs scripts/package-content.test.mjs",
+    "test:scripts": "node --test scripts/batch-scoreboard.test.mjs scripts/mandate-lint.test.mjs scripts/check-deps-models.test.mjs scripts/social-pacer.test.mjs scripts/discriminar-turno.test.mjs scripts/generate.test.mjs scripts/validate-paths.test.mjs scripts/ruleset-core.test.mjs scripts/layers.test.mjs scripts/layer-remote.test.mjs scripts/continuidade-mandato.test.mjs scripts/avaliar-vigilancia-mandato.test.mjs scripts/cli-entry.test.mjs scripts/night-mode.test.mjs scripts/plugin-bridge-sync.test.mjs scripts/doctor-hooks.test.mjs scripts/home-install.test.mjs scripts/init-backup.test.mjs scripts/opencode-lean.test.mjs scripts/mcp-reaper/plan.test.mjs scripts/window-guard/cli.test.mjs scripts/rule-contract-pre-push.test.mjs scripts/rule-contract-report.test.mjs scripts/package-content.test.mjs scripts/skill-eval.test.mjs scripts/bridge-pin.test.mjs scripts/skill-load-rate.test.mjs",
     "validate:paths": "node scripts/validate-paths.mjs"
   },
   "workspaces": [

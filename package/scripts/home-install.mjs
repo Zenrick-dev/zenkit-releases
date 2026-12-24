@@ -19,7 +19,7 @@ import {
   writeFileWithBackup,
 } from "./install-backup.mjs";
 import { generateKit } from "./generate.mjs";
-import { HomeLedger, JOURNAL_FILE, settleRecordedModes, withHomeLedger } from "./home-ledger.mjs";
+import { HomeLedger, JOURNAL_FILE, ROOT_NAMES, STATE_DIR, settleRecordedModes, withHomeLedger } from "./home-ledger.mjs";
 import { kitVersion } from "./product.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -123,6 +123,130 @@ export function originsProvenOf(state) {
  * @param {string[]} [opts.layers] explicit layer specs; empty → ZENKIT_LAYERS / generator default
  * @param {string} [opts.backupStamp]
  */
+/**
+ * A planning ledger: it writes into a scratch home, and it records what the generator removes whole.
+ * The generator removes a folder only to rebuild it (its own skill, agent or rule entries), and every
+ * such removal goes through `snapshotTree` or `removeLink`, so the list is the generator's own.
+ */
+class PlanLedger extends HomeLedger {
+  removed = [];
+  async snapshotTree(abs) {
+    this.removed.push(this.rel(abs));
+  }
+  async removeLink(abs) {
+    this.removed.push(this.rel(abs));
+  }
+}
+
+/**
+ * The paths one install writes, taken from the generator itself: it runs into an empty scratch home
+ * under a planning ledger. `files` are the paths it writes; `dirs` are the folders it removes whole
+ * (its own entries, not the shared parents they sit in). Nothing is hand-listed.
+ */
+const writeSets = new Map();
+
+/** The write set for one bundle, layers and ruleset source. It does not depend on the home, so it is computed once per process. */
+export function homeWriteSet(opts = {}) {
+  const key = JSON.stringify([opts.bundle ?? null, opts.layers ?? [], process.env.ZENKIT_RULESET_SOURCE ?? null]);
+  if (!writeSets.has(key)) {
+    const pending = planWriteSet(opts);
+    writeSets.set(key, pending);
+    pending.catch(() => writeSets.delete(key));
+  }
+  return writeSets.get(key);
+}
+
+async function planWriteSet({ bundle = null, layers = [] } = {}) {
+  const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "zenkit-plan-"));
+  try {
+    const ledger = new PlanLedger({ home: scratch, stamp: "plan", records: {}, edits: [], roots: {} });
+    await ledger.start({ originsProven: true });
+    await withHomeLedger(ledger, () =>
+      generateKit({ target: scratch, homeDir: scratch, bundle: bundle ?? undefined, layers, backupStamp: "plan", quiet: true }),
+    );
+    const own = new Set([...ROOT_NAMES, STATE_DIR]);
+    return {
+      files: Object.keys(ledger.records),
+      dirs: [...new Set(ledger.removed)].filter((rel) => !own.has(rel)),
+    };
+  } finally {
+    await fs.rm(scratch, { recursive: true, force: true });
+  }
+}
+
+/** Why a link at `abs` refuses the install, or null: a broken link, or a link to a file. Folder links are replaced, never refused. */
+async function refusedLink(abs) {
+  const st = await fs.lstat(abs).catch((err) => {
+    if (err.code === "ENOENT" || err.code === "ENOTDIR") return null;
+    throw err;
+  });
+  if (!st || !st.isSymbolicLink()) return null;
+  const real = await fs.stat(abs).catch(() => null);
+  if (!real) return "link quebrado";
+  return real.isDirectory() ? null : "link para um arquivo";
+}
+
+/**
+ * Refuses, before anything is written, a link the install would write through, or keep when it
+ * replaces a folder. Only paths of the write set are looked at: the path of each file it writes (and
+ * its parents), and the inside of each folder it creates or replaces. A folder that is not in the write
+ * set, such as a plugin's node_modules in ~/.claude, is never read.
+ */
+export async function assertNoRefusedLinks(target, { files = [], dirs = [] } = {}) {
+  const refused = new Set();
+  const note = (rel, why) => refused.add(`${rel} (${why})`);
+
+  // The ledger follows a link only for a root folder it records (ROOT_NAMES), and replaces a link only
+  // where the install removes that folder first (dirs). Any other folder link on the way is refused.
+  const removedFirst = new Set(dirs);
+  for (const rel of [...files, ...dirs]) {
+    const parts = rel.split("/");
+    let cur = target;
+    for (let i = 0; i < parts.length; i++) {
+      cur = path.join(cur, parts[i]);
+      const st = await fs.lstat(cur).catch(() => null);
+      if (!st) break;
+      // Any link on the path ends the walk: the install never reads through a link.
+      if (st.isSymbolicLink()) {
+        const prefix = parts.slice(0, i + 1).join("/");
+        const why = await refusedLink(cur);
+        const isRoot = i === 0 && ROOT_NAMES.includes(parts[0]);
+        if (why) note(prefix, why);
+        else if (i < parts.length - 1 && !isRoot && !removedFirst.has(prefix)) note(prefix, "caminho passa por link");
+        if (!why && isRoot) continue;
+        break;
+      }
+    }
+  }
+
+  // A folder the install replaces is removed whole: a broken link or a link to a file inside it would be lost.
+  async function insideFolder(rel) {
+    const abs = path.join(target, rel);
+    const st = await fs.lstat(abs).catch(() => null);
+    if (!st || !st.isDirectory()) return;
+    let names;
+    try {
+      names = await fs.readdir(abs);
+    } catch (err) {
+      note(rel, `não consegui ler a pasta: ${err.code ?? err.message}`);
+      return;
+    }
+    for (const name of names) {
+      const child = `${rel}/${name}`;
+      const why = await refusedLink(path.join(abs, name));
+      if (why) note(child, why);
+      else if ((await fs.lstat(path.join(abs, name)).catch(() => null))?.isDirectory()) await insideFolder(child);
+    }
+  }
+  for (const rel of dirs) await insideFolder(rel);
+
+  if (refused.size > 0) {
+    throw new Error(
+      `não escrevo através de link: ${[...refused].join(", ")}; não mexi em nada. Conserte ou remova o link e rode de novo.`,
+    );
+  }
+}
+
 export async function runHomeInstall({
   homeDir = os.homedir(),
   bundle = null,
@@ -131,6 +255,7 @@ export async function runHomeInstall({
 } = {}) {
   const target = path.resolve(homeDir);
   const manifestPath = homeInstallManifestPath(target);
+  await assertNoRefusedLinks(target, await homeWriteSet({ bundle, layers }));
   await removeStaleManifestTemps(target);
   const state = await loadHomeState(target);
   const originsProven = originsProvenOf(state);
@@ -145,9 +270,23 @@ export async function runHomeInstall({
   });
   await ledger.start({ originsProven });
 
-  await withHomeLedger(ledger, () =>
-    generateKit({ target, homeDir: target, bundle: bundle ?? undefined, layers, backupStamp: stamp }),
-  );
+  // Every copy this run made, once each, so the person learns where their content went.
+  const copiesMade = () => [
+    ...Object.entries(ledger.records)
+      .filter(([rel, e]) => e.backup && state.records[rel]?.backup !== e.backup)
+      .map(([, e]) => path.join(target, e.backup)),
+    ...ledger.edits.slice(state.edits.length).map((e) => path.join(target, e.backup)),
+  ];
+  try {
+    await withHomeLedger(ledger, () =>
+      generateKit({ target, homeDir: target, bundle: bundle ?? undefined, layers, backupStamp: stamp }),
+    );
+  } catch (err) {
+    // The copies made before the failure are listed ahead of the error (stderr: the launcher shows its tail).
+    for (const copy of copiesMade()) process.stderr.write(`zenkit: guardei uma cópia em ${copy}\n`);
+    throw err;
+  }
+  for (const copy of copiesMade()) process.stdout.write(`zenkit: guardei uma cópia em ${copy}\n`);
   // Records written by an older build (0666 files) are brought to their target modes.
   await settleRecordedModes(ledger);
 

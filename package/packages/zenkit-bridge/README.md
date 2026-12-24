@@ -74,6 +74,10 @@ Na máquina que executa o Codex e o daemon do quadro, defina `ZENKIT_CODEX_RESUM
 
 O worker do NexusCore usa `SESSION_BATCH_WATCHDOG_ENABLED=true` com presença e quadro habilitados. O daemon aceita um pedido de retomada do sistema para o seu host se o cartão tiver menos de dois minutos e a sessão corresponder ao goal ativo local. A configuração do Codex regula as permissões da sessão retomada.
 
+### Goal: pastas que o `goal` recusa
+
+`goal start`, `update` e `ask` recusam pastas de sistema (Windows, `/etc`, `/dev`, `/usr/bin` e afins) e compartilhamentos administrativos (`C$`, `D$`, `ADMIN$`, em qualquer host). Outros compartilhamentos que terminam em `$` são comuns e não são recusados. Dentro de um repositório Git, o `goal` checa a raiz que será escrita. Fora dele, vale a lista larga (também `/usr`, `/var` e `/private/etc`). Repositórios em `/etc/nixos`, `/dev/shm` e `D:\Windows\app` continuam recusados.
+
 ### Instalar no PATH
 
 O `bin` aponta para `dist/index.js`. O build grava shebang `#!/usr/bin/env node` e marca o arquivo executável (`chmod +x`). Sem isso, `zenkit-bridge …` falha com `Permission denied`.
@@ -286,7 +290,7 @@ As linhas de alerta sobem no painel: entram na lista `alerts` do snapshot, antes
 
 ### Vagas de teste compartilhadas (DEM-ZNK-PER-80)
 
-`zenkit-bridge host slots run [--want N] [--max-wait-min M] -- <comando>` espera ao menos uma vaga livre do pool da máquina (`testSlots.total`, padrão 6), e roda o comando com `VITEST_MAX_WORKERS` e `ZENKIT_TEST_SLOTS` iguais ao número de vagas concedido. `zenkit-bridge host slots status [--json]` mostra o pool. Vaga de dono morto é recuperada no ciclo seguinte; o dono renova a data do arquivo a cada 5 s, e vaga com data parada por 120 s só é recuperada depois de duas leituras com pelo menos 10 s de intervalo, sem comandos do sistema. Espera máxima padrão 20 min; depois roda com 1 worker e avisa.
+`zenkit-bridge host slots run [--want N] [--max-wait-min M] -- <comando>` espera ao menos uma vaga livre do pool da máquina (`testSlots.total`, padrão 6), e roda o comando com `VITEST_MAX_WORKERS` e `ZENKIT_TEST_SLOTS` iguais ao número de vagas concedido. `zenkit-bridge host slots status [--json]` mostra o pool. Vaga de dono morto é recuperada no ciclo seguinte; o dono renova a data do arquivo a cada 5 s, e vaga com data parada por 120 s só é recuperada depois de duas leituras com pelo menos 10 s de intervalo, sem comandos do sistema. Espera máxima padrão 20 min; depois roda com 1 worker e avisa. `host slots` é um pool à parte (`testSlots`, por máquina): não conta nas vagas de `heavy run` nem do `run-heavy`, que usam o pool de dois slots de `zenkit-bridge heavy`.
 
 Em argumentos do comando, `{slots}` vira o número de vagas concedido (o mesmo de `VITEST_MAX_WORKERS`; um valor menor já definido vence). Para jest: `-- jest --maxWorkers={slots}`. `zenkit-bridge host slots install-launcher` grava `~/.zenkit/bin/test-slots.json` com o caminho desta build, para outros repositórios. Para usar em outro repositório, copie `scripts/test-slots/with-test-slots.mjs` e rode `node with-test-slots.mjs --want 3 -- <comando>`. Sem o lanceador (servidor, Docker, `ZENKIT_TEST_SLOTS_OFF=1`) o comando roda direto, sem `{slots}`. Número de workers passado pelo próprio comando (`--maxWorkers=2`) vira o teto `min(N, 2)`, e só o número concedido chega ao comando.
 
@@ -448,6 +452,7 @@ de worker do `~/.omo/omo.jsonc` + o cheap model do bridge — exit 1 se houver v
 - `ZENKIT_HERMES_MODEL` ou `HERMES_INFERENCE_MODEL` — ref de modelo para o Hermes nesta invocação (padrão do bridge: `deepseek-v4.1-flash`; deve constar na allowlist do executor).
 - `ZENKIT_WORKTREE_ROOT` (padrão `~/.cache/zenkit/worktrees`) — worktrees isolados no modo write.
 - `ZENKIT_DISPATCH_TIMEOUT_SECONDS` (padrão `1800`) — timeout do spawn do executor.
+- `ZENKIT_DISPATCH_LOAD_PROFILE` (padrão `full`) — quanto o executor carrega: `full`, `intermediate`, `minimal` ou `auto`. Os modos menores deixam de fora servidores MCP, lista de skills e regras do usuário; as travas continuam. `auto` lê a medição em `evals/dispatch/capability.json` (ou o arquivo de `ZENKIT_CAPABILITY_FILE`) e volta para `full` sem medição válida para o executor e o modelo. O modo aplicado sai no evento `ZENKIT_DISPATCH`.
 - `ZENKIT_CHEAP_MODEL` — usado apenas na política de custos/telemetria; não altera o modelo fixo do executor OpenCode Go.
 - `ZENKIT_MODELS_JSON` (padrão `~/.cache/opencode/models.json`) — fonte de preços (shape models.dev).
 - Executor padrão de leitura/escrita em massa: **Cursor `composer-2.5`** (`dispatch_handoff`).

@@ -139,7 +139,11 @@ async function removeTracked(p) {
   return rmTreeResilient(p);
 }
 
-async function rmTreeResilient(p) {
+/** Only a folder carrying both the name and the mark is ours to sweep: a user's may look like it by name. */
+const STALE_NAME = /\.stale-\d{13}$/;
+const STALE_MARK = ".zenkit-stale";
+
+export async function rmTreeResilient(p) {
   dbg("rmx enter", p);
   if (await rmTree(p, { bestEffort: true })) return true;
 
@@ -170,6 +174,10 @@ async function rmTreeResilient(p) {
   dbg("rmx rm-stale", stale);
   if (!(await rmTree(stale, { bestEffort: true }))) {
     console.error(`generate: watcher lock held removal of stale tree: ${stale}`);
+    // Written after the failed removal, which could have taken an earlier mark with it.
+    await fs.writeFile(path.join(stale, STALE_MARK), "").catch((e) => {
+      console.error(`generate: apague à mão ${stale} (${e.code ?? e.message})`);
+    });
   }
   return true;
 }
@@ -501,6 +509,8 @@ function samePath(a, b) {
 async function dropHomeRootAgents(target) {
   for (const name of ["AGENTS.md", "GEMINI.md"]) {
     const rootFile = path.join(target, name);
+    // A link is the owner's: its target may hold anything, and removing the link would leave no record of it.
+    if ((await fs.lstat(rootFile).catch(() => null))?.isSymbolicLink()) continue;
     let content;
     try {
       content = await fs.readFile(rootFile, "utf8");
@@ -780,9 +790,9 @@ export async function generateKit({
   // Sweep rename-fallback detritus from previous runs (best effort).
   try {
     for (const entry of await fs.readdir(target, { withFileTypes: true })) {
-      if (entry.isDirectory() && entry.name.includes(".stale-")) {
-        await removeTracked(path.join(target, entry.name));
-      }
+      if (!entry.isDirectory() || !STALE_NAME.test(entry.name)) continue;
+      const stale = path.join(target, entry.name);
+      if (existsSync(path.join(stale, STALE_MARK))) await removeTracked(stale);
     }
   } catch {
     // Clean checkout: nothing to sweep yet.

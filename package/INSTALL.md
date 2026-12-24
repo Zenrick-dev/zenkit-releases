@@ -22,7 +22,7 @@ npx @zenrick/zenkit install --home --layer /caminho/para/sua-camada
 ```
 
 Isso grava `~/.cursor`, `~/.claude`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`
-e `~/.agents/skills`. **Não** cria `~/AGENTS.md`. Antes de mexer num arquivo ou
+e `~/.agents/skills`. **Não** cria `~/AGENTS.md`. Se `~/AGENTS.md` ou `~/GEMINI.md` for um link, a instalação não o apaga, mesmo que o alvo traga o cabeçalho do ZenKit. Antes de mexer num arquivo ou
 pasta que já existia, o original vai para `~/.zenkit/home-backups/<carimbo>/`,
 no mesmo caminho relativo à home (nada fica ao lado do arquivo gerado). O
 comando é idempotente: uma
@@ -61,6 +61,11 @@ o ZenKit escreveu e onde está o original). Para cada caminho:
 - pasta que a instalação criou: remove se ficou vazia; pasta que existia e
   sumiu durante a instalação: recria.
 
+Antes de escrever, a instalação confere as pastas que as ferramentas leem (`.cursor`,
+`.claude`, `.codex`, `.gemini`, `.agents`) e os arquivos `AGENTS.md`, `CLAUDE.md` e
+`GEMINI.md`. Se algum deles for um link quebrado ou um link para arquivo, a instalação
+para antes da primeira escrita, diz qual caminho é e não muda nada. Um link de pasta num caminho que a instalação escreve também faz a instalação parar antes da primeira escrita; por exemplo, um `~/.claude/skills` que é link de um gerenciador de dotfiles. Não param por isso as pastas de ferramenta listadas acima nem a pasta de skill que a instalação substitui.
+
 Se `~/.claude` (ou outra pasta de ferramenta) é um link ou junção, o link é
 registrado uma vez e a instalação passa por ele. Um link de skill que a
 instalação substituiu por pasta real é recolocado na desinstalação, apontando
@@ -95,6 +100,20 @@ npx @zenrick/zenkit init --layer archive:<url-do-recorte>#sha256=<hash>   # reco
 ```
 
 Os recortes de negócio pagos (clínica, loja, prestador, dono) não vêm no pacote público: cada um é uma camada privada `archive`, entregue ao comprador como `--layer archive:<url>#sha256=<hash>`.
+
+## Instalação com um clique
+
+Para quem usa o Nexus: no console, clique para instalar. Ele cria um código que
+vale uma vez, por 15 minutos.
+
+- **Windows:** baixe `ZenKit-Setup-<código>.exe` e dê dois cliques. Ou, no PowerShell:
+  `$env:ZENKIT_INSTALL_CODE='<código>'; irm <base>/install.ps1 | iex`
+- **Linux:** `curl -fsSL <base>/install.sh | ZENKIT_INSTALL_CODE=<código> sh`
+
+Não precisa ter Node: o instalador traz o dele. Para desfazer: `zenkit uninstall`. Ele desfaz só o que gravou (pasta própria do Node,
+atalho e PATH, tarefa agendada, entradas de MCP e de hooks) e entrega a parte da home
+ao `uninstall --home` descrito acima, então o resultado na home é o mesmo.
+Detalhes em [installer/README.md](installer/README.md).
 
 ## Kits pagos
 

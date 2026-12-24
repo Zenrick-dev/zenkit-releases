@@ -75,13 +75,15 @@ export const NOT_PINNED = [
   },
 ];
 
-// A path that ends in zenkit-bridge/dist/index.js (any separator, any drive). loop-dist paths do not match.
-const BRIDGE_INDEX_RE = /((?:[A-Za-z]:)?[\\/][^\s"'<>|]*?zenkit-bridge[^\s"'<>|]*?)[\\/]dist[\\/]index\.js/g;
+// A path that ends in zenkit-bridge/dist/index.js (any drive, any run of separators). loop-dist paths do not match.
+// Runs of separators count as one: Codex hooks.json keeps doubled backslashes after JSON parsing. Finder and
+// rewriter both use this regex, so they name the same references.
+const BRIDGE_INDEX_RE = /((?:[A-Za-z]:)?[\\/]+[^\s"'<>|]*?zenkit-bridge[^\s"'<>|]*?)[\\/]+dist[\\/]+index\.js/g;
 
 // Service line in daemon-loop.cmd: the old daemon path (ZenKit\loop-dist\dist\index.js) or a builds path
 // (zenkit-bridge-builds\<sha>\packages\zenkit-bridge\dist\index.js). Nothing else in the file matches.
 const CMD_BRIDGE_RE =
-  /(?:%(?:USERPROFILE|userprofile)%|[A-Za-z]:)?[\\/][^\s"'<>|]*?(?:[\\/]ZenKit[\\/]loop-dist|[\\/]zenkit-bridge-builds[\\/][^\s"'<>|\\/]+[\\/]packages[\\/]zenkit-bridge)[\\/]dist[\\/]index\.js/g;
+  /(?:%(?:USERPROFILE|userprofile)%|[A-Za-z]:)?[\\/]+[^\s"'<>|]*?(?:[\\/]+ZenKit[\\/]+loop-dist|[\\/]+zenkit-bridge-builds[\\/]+[^\s"'<>|\\/]+[\\/]+packages[\\/]+zenkit-bridge)[\\/]+dist[\\/]+index\.js/g;
 
 const CODEX_TABLE_HEADER_RE = /^[ \t]*\[mcp_servers\.zenkit-bridge\][ \t\r]*(?:#[^\n]*)?$/m;
 const TOML_HEADER_RE = /^[ \t]*\[/m;
@@ -92,6 +94,9 @@ function collapseSeps(text) {
   return text.replace(/\\{2,}/g, "\\");
 }
 
+/** A reference with forward slashes, one per run of separators: the form every reference is compared in. */
+const toSlash = (text) => text.replace(/[\\/]+/g, "/");
+
 function forEachString(value, fn) {
   if (typeof value === "string") fn(value);
   else if (Array.isArray(value)) for (const item of value) forEachString(item, fn);
@@ -101,7 +106,7 @@ function forEachString(value, fn) {
 /** Every bridge path (dist/index.js) found in the string values of a parsed JSON document. */
 export function findBridgeRefs(value, out = []) {
   forEachString(value, (text) => {
-    for (const m of collapseSeps(text).matchAll(BRIDGE_INDEX_RE)) out.push(m[0].replace(/\\/g, "/"));
+    for (const m of text.matchAll(BRIDGE_INDEX_RE)) out.push(toSlash(m[0]));
   });
   return out;
 }
@@ -117,9 +122,20 @@ export function findStopScripts(value) {
   return [...new Set(out)];
 }
 
+/**
+ * A match is a whole path only where a path can start: at the start of the text, or after a quote, '=' or whitespace.
+ * Inside `C:/Users/John Doe/...` the match starts after "Doe", so rewriting it would leave a broken path: such
+ * matches are left as they are and the leftover check refuses the write.
+ */
+function startsPath(text, index) {
+  return index === 0 || /["'=\s]/.test(text[index - 1]);
+}
+
 /** Rewrites every bridge path of a parsed JSON document to the target index path. */
 export function rewriteBridgeRefs(value, targetIndex) {
-  if (typeof value === "string") return value.replace(BRIDGE_INDEX_RE, () => targetIndex);
+  if (typeof value === "string") {
+    return value.replace(BRIDGE_INDEX_RE, (match, _path, offset, text) => (startsPath(text, offset) ? targetIndex : match));
+  }
   if (Array.isArray(value)) return value.map((item) => rewriteBridgeRefs(item, targetIndex));
   if (value && typeof value === "object") {
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewriteBridgeRefs(item, targetIndex)]));
@@ -166,8 +182,7 @@ const PROFILE_VAR_RE = /%(?:USERPROFILE|userprofile)%/g;
 /** Every bridge path of a cmd file, with forward slashes. %USERPROFILE% reads as the home folder. */
 export function cmdRefs(text, home) {
   return [...text.matchAll(CMD_BRIDGE_RE)].map((m) => {
-    const expanded = home ? m[0].replace(PROFILE_VAR_RE, () => home.replace(/\\/g, "/")) : m[0];
-    return expanded.replace(/\\/g, "/");
+    return toSlash(home ? m[0].replace(PROFILE_VAR_RE, () => home) : m[0]);
   });
 }
 
@@ -233,7 +248,7 @@ function bridgeMatches(value) {
 export function tomlRefs(text) {
   return scanTomlStrings(text)
     .flatMap((token) => bridgeMatches(token.value))
-    .map((ref) => ref.replace(/\\/g, "/"));
+    .map(toSlash);
 }
 
 /** The [mcp_servers.zenkit-bridge] section: text offsets from after its header to the next table header. */
@@ -289,13 +304,14 @@ export function planTomlPin(text, build) {
   if (hits.length !== total) return refuse("ha referencia fora de args de [mcp_servers.zenkit-bridge]");
   if (hits.length > 1) return refuse(`${hits.length} ocorrencias em args; so uma e aceita`);
   const [{ token, match }] = hits;
-  if (match.replace(/\\/g, "/") === build.index) return unchanged("ja no alvo");
+  if (toSlash(match) === build.index) return unchanged("ja no alvo");
   if (token.multiline || !token.plain) return refuse("string com escape ou multilinha: nao reescrevo");
+  if (!startsPath(token.value, token.value.indexOf(match))) return refuse("caminho com espaco antes da referencia: nao reescrevo");
   const value = token.value.replace(match, () => build.indexWin);
   if (token.quote === "'" && /['\r\n]/.test(value)) return refuse("caminho com aspas simples: nao reescrevo");
   const raw = token.quote === "'" ? value : encodeBasic(value);
   const next = text.slice(0, token.start) + token.quote + raw + token.quote + text.slice(token.end);
-  return { state: "a fixar", changes: [{ from: match.replace(/\\/g, "/"), to: build.indexWin }], next };
+  return { state: "a fixar", changes: [{ from: toSlash(match), to: build.indexWin }], next };
 }
 
 /** Plan for the service .cmd: every bridge path (old daemon form or builds form) becomes the target. */
@@ -438,6 +454,12 @@ function planLocation(loc, build, home) {
   if (loc.id === "antigravity-hooks" && planned.state === "a fixar" && /\s/.test(build.index)) {
     return { ...base, state: "recusado", reason: "caminho do build tem espaco; o comando do Antigravity nao e entre aspas", changes: [] };
   }
+  if (planned.state === "a fixar") {
+    const { leftovers } = rewriteLocation(loc, build, home);
+    if (leftovers.length) {
+      return { ...base, state: "recusado", reason: `referencia que nao pode ser reescrita: ${[...new Set(leftovers)].join(", ")}`, changes: [] };
+    }
+  }
   return { ...base, state: planned.state, changes: planned.changes, ...(planned.reason ? { reason: planned.reason } : {}) };
 }
 
@@ -562,12 +584,24 @@ async function benchHook(index) {
   return { ok: true, label: "benchmark egress-guard-hook", detail: `mediana ${times[2]} ms em 5 execucoes` };
 }
 
-/** The new text of one location, from its current content. */
-function nextText(current, build, home) {
-  if (current.kind === "json") {
-    return JSON.stringify(rewriteBridgeRefs(current.parsed, build.index), null, detectIndent(current.text)) + "\n";
-  }
-  return (current.kind === "cmd" ? planCmdPin(current.text, build, home) : planTomlPin(current.text, build)).next;
+/** The bridge references a text holds, read with the same finders status uses. */
+function textRefs(kind, text, home) {
+  if (kind === "json") return findBridgeRefs(JSON.parse(text));
+  if (kind === "cmd") return cmdRefs(text, home);
+  return tomlRefs(text);
+}
+
+/**
+ * The new text of one location, built from its current content, and the references that text still holds
+ * that are not the target. Writing happens only when leftovers is empty.
+ */
+function rewriteLocation(loc, build, home) {
+  const next =
+    loc.kind === "json"
+      ? JSON.stringify(rewriteBridgeRefs(loc.parsed, build.index), null, detectIndent(loc.text)) + "\n"
+      : (loc.kind === "cmd" ? planCmdPin(loc.text, build, home) : planTomlPin(loc.text, build)).next;
+  const leftovers = textRefs(loc.kind, next, home).filter((ref) => ref !== build.index);
+  return { next, leftovers };
 }
 
 /** Writes the plan. Every file is read back from disk and compared; any mismatch throws. */
@@ -585,6 +619,14 @@ function writeAll(home, target, validation, now) {
   if (refused.length) {
     throw new Error(`recusado, nada foi escrito:\n  ${refused.map((loc) => `${loc.id} (${loc.file}): ${loc.reason}`).join("\n  ")}`);
   }
+  const toWrite = plan.locations.filter((loc) => loc.state === "a fixar");
+  // Every new text is built and checked before the first backup or write, so no file is left half replaced.
+  const current = readLocations(home);
+  for (const loc of toWrite) {
+    const { leftovers } = rewriteLocation(current.find((l) => l.id === loc.id), plan.build, home);
+    if (leftovers.length) throw new Error(`referencia que nao pode ser reescrita em ${loc.file}, nada foi escrito: ${leftovers.join(", ")}`);
+  }
+
   const stamp = now().toISOString().replace(/[:.]/g, "-");
   const backupDir = path.join(home, BACKUP_REL, `bridge-pin-${stamp}`);
   mkdirSync(backupDir, { recursive: true });
@@ -592,18 +634,29 @@ function writeAll(home, target, validation, now) {
   const pointerFile = plan.pointer;
   manifest.pointerBefore = existsSync(pointerFile) ? readFileSync(pointerFile, "utf8") : null;
 
-  const toWrite = plan.locations.filter((loc) => loc.state === "a fixar");
-  for (const loc of toWrite) {
-    const backup = path.join(backupDir, `${loc.id}.bak`);
-    copyFileSync(loc.file, backup);
-    manifest.files.push({ id: loc.id, kind: loc.kind, file: loc.file, backup, sha256: sha256(readFileSync(loc.file)) });
-  }
-  writeFileSync(path.join(backupDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
+  // The manifest is on disk before the first write, and each file's entry is added just before that file is written.
+  const manifestFile = path.join(backupDir, "manifest.json");
+  writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + "\n", "utf8");
 
   const written = [];
   for (const loc of toWrite) {
-    const current = readLocations(home).find((l) => l.id === loc.id);
-    const next = nextText(current, plan.build, home);
+    // Read again right before replacing this file: another process may have changed it since the check above.
+    let fresh;
+    try {
+      fresh = readLocations(home).find((l) => l.id === loc.id);
+    } catch (error) {
+      throw new Error(`nao foi possivel reler ${loc.file} antes de gravar (${error.message}); restaure com --restore ${backupDir}`);
+    }
+    if (!fresh?.present || fresh.readError) throw new Error(`${loc.file} mudou antes de gravar; restaure com --restore ${backupDir}`);
+    const { next, leftovers } = rewriteLocation(fresh, plan.build, home);
+    if (leftovers.length) {
+      throw new Error(`referencia que nao pode ser reescrita em ${loc.file} ao gravar: ${leftovers.join(", ")}; restaure com --restore ${backupDir}`);
+    }
+    const backup = path.join(backupDir, `${loc.id}.bak`);
+    copyFileSync(loc.file, backup);
+    manifest.files.push({ id: loc.id, kind: loc.kind, file: loc.file, backup, sha256: sha256(readFileSync(backup)) });
+    writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+
     const encoding = ENCODING[loc.kind];
     writeFileAtomic(loc.file, Buffer.from(next, encoding));
     const back = readFileSync(loc.file, encoding);
@@ -761,8 +814,9 @@ export async function main(argv) {
     return 2;
   }
   if (!opts.apply) {
-    console.log(formatPlan(planPin(opts.home, opts.target)));
-    return 0;
+    const plan = planPin(opts.home, opts.target);
+    console.log(formatPlan(plan));
+    return plan.locations.some((loc) => loc.state === "recusado") ? 1 : 0;
   }
   const build = checkTarget(opts.target);
   if (!build.ok) throw new Error(build.reason);

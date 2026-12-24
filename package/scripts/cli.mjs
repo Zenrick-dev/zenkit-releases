@@ -57,8 +57,8 @@ Uso:
   zenkit kit update NOME [--into DIR]
 
 install --home grava no diretório home do usuário (.cursor, .claude, .codex,
-.gemini, .agents). Nunca cria ~/AGENTS.md. Arquivos substituídos viram
-*.bak-zenkit-<carimbo>. update reaplica o manifesto em ~/.zenkit/home-install.json
+.gemini, .agents). Nunca cria ~/AGENTS.md. O que for substituído é copiado para
+~/.zenkit/home-backups/<carimbo>/. update reaplica o manifesto em ~/.zenkit/home-install.json
 com a versão atual do pacote (mesma resolução de ZENKIT_RULESET_SOURCE do
 gerador; se a fonte sumir e o ruleset seria apagado, o comando falha sem mexer).
 

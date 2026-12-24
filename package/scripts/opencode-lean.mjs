@@ -24,6 +24,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { envForCwd } from "./workdir-env.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -203,7 +204,7 @@ function main(argv) {
   const bin = resolveOpencodeBin();
   const result = spawnSync(bin, args, {
     cwd: process.cwd(),
-    env,
+    env: envForCwd(process.cwd(), env),
     stdio: "inherit",
     windowsHide: true,
   });
