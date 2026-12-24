@@ -43,3 +43,37 @@ export function loadActiveGoal(root) {
 export function goalPointerPresent(root) {
   return existsSync(activePointerPath(root));
 }
+
+/** Pointer written by bridge-pin under the home folder: the build the Stop hook runs. */
+export const BRIDGE_POINTER_REL = join(".zenkit", "bridge-current.json");
+
+/**
+ * Index path of the build named by the pointer text, or null when the text is missing, unparseable, has
+ * no dir, or its dist/index.js is gone. fileExists is injected so the rule stays pure.
+ */
+export function pointerBridgeIndex(pointerText, fileExists) {
+  if (typeof pointerText !== "string") return null;
+  let pointer;
+  try {
+    pointer = JSON.parse(pointerText);
+  } catch {
+    return null;
+  }
+  if (!pointer || typeof pointer !== "object" || typeof pointer.dir !== "string" || !pointer.dir) return null;
+  const index = join(pointer.dir, "dist", "index.js");
+  return fileExists(index) ? index : null;
+}
+
+/** Bridge the Stop hook runs: the pinned build when it is valid, else the argv path, else null. */
+export function chooseStopBridge(pointerText, argvBridge, fileExists) {
+  return pointerBridgeIndex(pointerText, fileExists) ?? (argvBridge || null);
+}
+
+/** Pointer text under home, or null when the file is absent or unreadable. */
+export function readBridgePointer(home) {
+  try {
+    return readFileSync(join(home, BRIDGE_POINTER_REL), "utf8");
+  } catch {
+    return null;
+  }
+}

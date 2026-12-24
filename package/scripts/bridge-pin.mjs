@@ -1,8 +1,13 @@
 #!/usr/bin/env node
 /**
- * bridge-pin (DEM-ZNK-DEB-228): points the Claude, Cursor and Codex hooks and MCP entries, the Codex MCP
+ * bridge-pin (DEM-ZNK-DEB-228): points the Claude, Cursor, Codex and Antigravity hooks and MCP entries, the Codex MCP
  * entry and the background service of one machine at one versioned zenkit-bridge build, and returns them
  * to the previous state in one command.
+ *
+ * Codex hooks (.codex/hooks.json) are read, never written: Codex trusts a hook by the hash of its registered
+ * command, so rewriting it would make Codex skip the hook until the user approves it again. The Stop hook
+ * runs the build named by ~/.zenkit/bridge-current.json (the pointer) when the installed hook supports it;
+ * status reports that state, and exits 1 when the installed hook still points at a development copy.
  *
  *   node scripts/bridge-pin.mjs                          plan only (default, changes nothing)
  *   node scripts/bridge-pin.mjs --target <build-dir>     plan for that build
@@ -43,9 +48,11 @@ export const PIN_FILES = [
   { id: "claude-mcp", rel: ".claude.json", kind: "json" },
   { id: "cursor-hooks", rel: ".cursor/hooks.json", kind: "json" },
   { id: "cursor-mcp", rel: ".cursor/mcp.json", kind: "json" },
-  { id: "codex-hooks", rel: ".codex/hooks.json", kind: "json" },
+  { id: "codex-hooks", rel: ".codex/hooks.json", kind: "json", readOnly: true },
   { id: "codex-config", rel: ".codex/config.toml", kind: "toml" },
   { id: "service-daemon", rel: "AppData/Local/ZenKit/daemon-loop.cmd", kind: "cmd" },
+  { id: "service-probe", rel: ".zenkit/probe/run-probe.cmd", kind: "cmd" },
+  { id: "antigravity-hooks", rel: ".gemini/config/hooks.json", kind: "json" },
 ];
 
 /** latin1 maps every byte to one char, so reading and writing back is byte-exact for cmd and toml files. */
@@ -61,6 +68,11 @@ export const NOT_PINNED = [
     path: "<cada repositorio>/.mcp.json",
     why: "nao varrido: so os arquivos de PIN_FILES na pasta do usuario",
   },
+  {
+    what: "ganchos do Codex (.codex/hooks.json): so leitura",
+    path: "<home>/.codex/hooks.json",
+    why: "o Codex confia no hash do comando registrado; reescrever o comando faz o Codex pular o gancho ate nova aprovacao. O build do Stop vem do ponteiro",
+  },
 ];
 
 // A path that ends in zenkit-bridge/dist/index.js (any separator, any drive). loop-dist paths do not match.
@@ -69,22 +81,40 @@ const BRIDGE_INDEX_RE = /((?:[A-Za-z]:)?[\\/][^\s"'<>|]*?zenkit-bridge[^\s"'<>|]
 // Service line in daemon-loop.cmd: the old daemon path (ZenKit\loop-dist\dist\index.js) or a builds path
 // (zenkit-bridge-builds\<sha>\packages\zenkit-bridge\dist\index.js). Nothing else in the file matches.
 const CMD_BRIDGE_RE =
-  /(?:[A-Za-z]:)?[\\/][^\s"'<>|]*?(?:[\\/]ZenKit[\\/]loop-dist|[\\/]zenkit-bridge-builds[\\/][^\s"'<>|\\/]+[\\/]packages[\\/]zenkit-bridge)[\\/]dist[\\/]index\.js/g;
+  /(?:%(?:USERPROFILE|userprofile)%|[A-Za-z]:)?[\\/][^\s"'<>|]*?(?:[\\/]ZenKit[\\/]loop-dist|[\\/]zenkit-bridge-builds[\\/][^\s"'<>|\\/]+[\\/]packages[\\/]zenkit-bridge)[\\/]dist[\\/]index\.js/g;
 
 const CODEX_TABLE_HEADER_RE = /^[ \t]*\[mcp_servers\.zenkit-bridge\][ \t\r]*(?:#[^\n]*)?$/m;
 const TOML_HEADER_RE = /^[ \t]*\[/m;
 const ARGS_OPEN_RE = /^[ \t]*args[ \t]*=[ \t]*\[/m;
 
+/** Runs of backslashes become one: Codex hooks.json keeps doubled separators after JSON parsing. */
+function collapseSeps(text) {
+  return text.replace(/\\{2,}/g, "\\");
+}
+
+function forEachString(value, fn) {
+  if (typeof value === "string") fn(value);
+  else if (Array.isArray(value)) for (const item of value) forEachString(item, fn);
+  else if (value && typeof value === "object") for (const item of Object.values(value)) forEachString(item, fn);
+}
+
 /** Every bridge path (dist/index.js) found in the string values of a parsed JSON document. */
 export function findBridgeRefs(value, out = []) {
-  if (typeof value === "string") {
-    for (const m of value.matchAll(BRIDGE_INDEX_RE)) out.push(m[0].replace(/\\/g, "/"));
-  } else if (Array.isArray(value)) {
-    for (const item of value) findBridgeRefs(item, out);
-  } else if (value && typeof value === "object") {
-    for (const item of Object.values(value)) findBridgeRefs(item, out);
-  }
+  forEachString(value, (text) => {
+    for (const m of collapseSeps(text).matchAll(BRIDGE_INDEX_RE)) out.push(m[0].replace(/\\/g, "/"));
+  });
   return out;
+}
+
+const STOP_SCRIPT_RE = /(?:[A-Za-z]:)?[\\/][^\s"'<>|]*?zenkit-stop\.mjs/g;
+
+/** Paths of the zenkit-stop.mjs scripts a parsed Codex hooks document registers. */
+export function findStopScripts(value) {
+  const out = [];
+  forEachString(value, (text) => {
+    for (const m of collapseSeps(text).matchAll(STOP_SCRIPT_RE)) out.push(m[0]);
+  });
+  return [...new Set(out)];
 }
 
 /** Rewrites every bridge path of a parsed JSON document to the target index path. */
@@ -131,9 +161,14 @@ function isLink(file) {
   }
 }
 
-/** Every bridge path of a cmd file, with forward slashes. */
-export function cmdRefs(text) {
-  return [...text.matchAll(CMD_BRIDGE_RE)].map((m) => m[0].replace(/\\/g, "/"));
+const PROFILE_VAR_RE = /%(?:USERPROFILE|userprofile)%/g;
+
+/** Every bridge path of a cmd file, with forward slashes. %USERPROFILE% reads as the home folder. */
+export function cmdRefs(text, home) {
+  return [...text.matchAll(CMD_BRIDGE_RE)].map((m) => {
+    const expanded = home ? m[0].replace(PROFILE_VAR_RE, () => home.replace(/\\/g, "/")) : m[0];
+    return expanded.replace(/\\/g, "/");
+  });
 }
 
 // ---- TOML: no parser is available, so only string tokens are read and only the target path text changes.
@@ -264,8 +299,8 @@ export function planTomlPin(text, build) {
 }
 
 /** Plan for the service .cmd: every bridge path (old daemon form or builds form) becomes the target. */
-export function planCmdPin(text, build) {
-  const refs = cmdRefs(text);
+export function planCmdPin(text, build, home) {
+  const refs = cmdRefs(text, home);
   if (refs.length === 0) return { state: "sem referencia", changes: [], next: text };
   const changes = [...new Set(refs)].filter((ref) => ref !== build.index).map((from) => ({ from, to: build.indexWin }));
   if (changes.length === 0) return { state: "ja no alvo", changes: [], next: text };
@@ -286,9 +321,17 @@ export function readLocations(home) {
     const text = readFileSync(file, ENCODING[loc.kind]);
     if (loc.kind === "json") {
       const parsed = JSON.parse(text);
-      return { ...loc, file, present: true, text, parsed, refs: [...new Set(findBridgeRefs(parsed))] };
+      return {
+        ...loc,
+        file,
+        present: true,
+        text,
+        parsed,
+        refs: [...new Set(findBridgeRefs(parsed))],
+        hookScripts: findStopScripts(parsed),
+      };
     }
-    if (loc.kind === "cmd") return { ...loc, file, present: true, text, refs: [...new Set(cmdRefs(text))] };
+    if (loc.kind === "cmd") return { ...loc, file, present: true, text, refs: [...new Set(cmdRefs(text, home))] };
     try {
       return { ...loc, file, present: true, text, refs: [...new Set(tomlRefs(text))] };
     } catch (error) {
@@ -341,12 +384,60 @@ function buildVersion(dir) {
   }
 }
 
-function planLocation(loc, build) {
+/** The pointer under home when it names a build whose dist/index.js exists: { sha, dir }, else null. */
+function validPointer(home) {
+  let pointer;
+  try {
+    pointer = JSON.parse(readFileSync(path.join(home, POINTER_REL), "utf8"));
+  } catch {
+    return null;
+  }
+  if (!pointer || typeof pointer !== "object" || typeof pointer.dir !== "string" || !pointer.dir) return null;
+  if (!existsSync(path.join(pointer.dir, "dist", "index.js"))) return null;
+  return { sha: typeof pointer.sha === "string" && pointer.sha ? pointer.sha : buildSha(pointer.dir), dir: pointer.dir };
+}
+
+/** True when the installed Stop hook calls chooseStopBridge and its folder's lib exports it. */
+function hookSupportsPointer(hookFile) {
+  try {
+    const stop = readFileSync(hookFile, "utf8");
+    const lib = readFileSync(path.join(path.dirname(hookFile), "zenkit-goal-lib.mjs"), "utf8");
+    return /\bchooseStopBridge\b/.test(stop) && /export function chooseStopBridge\b/.test(lib);
+  } catch {
+    return false;
+  }
+}
+
+/** Codex hooks: a state text and, when the pointer is in use, the pinned build. Never written. */
+export function codexHooksReport(loc, home) {
+  if (loc.refs.length === 0) return { state: "sem referencia", inUse: null };
+  const registered = loc.refs.join(", ");
+  const pinned = validPointer(home);
+  if (pinned && loc.hookScripts.length > 0 && loc.hookScripts.every(hookSupportsPointer)) {
+    return { state: `registrado: ${registered}; em uso: ponteiro ${pinned.sha}`, inUse: pinned };
+  }
+  const development = loc.refs.some((ref) => buildSegment(ref) === null);
+  const state = development
+    ? "aponta para a copia de desenvolvimento; atualize os ganchos do Codex"
+    : `registrado: ${registered}; atualize os ganchos do Codex`;
+  return { state, inUse: null };
+}
+
+function planLocation(loc, build, home) {
   const base = { id: loc.id, kind: loc.kind, file: loc.file };
   if (!loc.present) return { ...base, state: "nao existe", changes: [] };
   if (loc.readError) return { ...base, state: "recusado", reason: loc.readError, changes: [] };
+  if (loc.readOnly) return { ...base, state: codexHooksReport(loc, home).state, changes: [] };
   const planned =
-    loc.kind === "json" ? planJsonPin(loc.refs, build) : loc.kind === "cmd" ? planCmdPin(loc.text, build) : planTomlPin(loc.text, build);
+    loc.kind === "json"
+      ? planJsonPin(loc.refs, build)
+      : loc.kind === "cmd"
+        ? planCmdPin(loc.text, build, home)
+        : planTomlPin(loc.text, build);
+  // The Antigravity command is written unquoted (antigravityStopCommand), so a path with spaces cannot be pinned.
+  if (loc.id === "antigravity-hooks" && planned.state === "a fixar" && /\s/.test(build.index)) {
+    return { ...base, state: "recusado", reason: "caminho do build tem espaco; o comando do Antigravity nao e entre aspas", changes: [] };
+  }
   return { ...base, state: planned.state, changes: planned.changes, ...(planned.reason ? { reason: planned.reason } : {}) };
 }
 
@@ -354,7 +445,7 @@ function planLocation(loc, build) {
 export function planPin(home, target) {
   const build = checkTarget(target);
   if (!build.ok) throw new Error(build.reason);
-  const locations = readLocations(home).map((loc) => planLocation(loc, build));
+  const locations = readLocations(home).map((loc) => planLocation(loc, build, home));
   return { build, locations, notPinned: NOT_PINNED, pointer: path.join(home, POINTER_REL) };
 }
 
@@ -472,11 +563,11 @@ async function benchHook(index) {
 }
 
 /** The new text of one location, from its current content. */
-function nextText(current, build) {
+function nextText(current, build, home) {
   if (current.kind === "json") {
     return JSON.stringify(rewriteBridgeRefs(current.parsed, build.index), null, detectIndent(current.text)) + "\n";
   }
-  return (current.kind === "cmd" ? planCmdPin(current.text, build) : planTomlPin(current.text, build)).next;
+  return (current.kind === "cmd" ? planCmdPin(current.text, build, home) : planTomlPin(current.text, build)).next;
 }
 
 /** Writes the plan. Every file is read back from disk and compared; any mismatch throws. */
@@ -512,7 +603,7 @@ function writeAll(home, target, validation, now) {
   const written = [];
   for (const loc of toWrite) {
     const current = readLocations(home).find((l) => l.id === loc.id);
-    const next = nextText(current, plan.build);
+    const next = nextText(current, plan.build, home);
     const encoding = ENCODING[loc.kind];
     writeFileAtomic(loc.file, Buffer.from(next, encoding));
     const back = readFileSync(loc.file, encoding);
@@ -561,6 +652,12 @@ export function statusPin(home, { mainInfo, buildCommitTime, isWorkingCheckout }
       problems.push(`${loc.id}: ${loc.readError}`);
       continue;
     }
+    if (loc.readOnly) {
+      const report = codexHooksReport(loc, home);
+      if (report.inUse) rows.push({ id: loc.id, file: loc.file, dir: report.inUse.dir, sha: report.inUse.sha, note: report.state });
+      else if (report.state !== "sem referencia") problems.push(`${loc.id}: ${report.state}`);
+      continue;
+    }
     const dirs = [...new Set(loc.refs.map((ref) => ref.replace(/[\\/]dist[\\/]index\.js$/, "")))];
     for (const dir of dirs) rows.push({ id: loc.id, file: loc.file, dir, sha: buildSha(dir) });
   }
@@ -582,6 +679,7 @@ export function statusPin(home, { mainInfo, buildCommitTime, isWorkingCheckout }
     }
     const days = (main.ts - ts) / 86400;
     row.status = `${row.sha} ${days > STALE_DAYS ? `${Math.floor(days)} dias atras do main` : "em dia"}`;
+    if (row.note) row.status = `${row.note}; ${row.status}`;
     if (days > STALE_DAYS) problems.push(`${row.id}: ${Math.floor(days)} dias atras do main (limite ${STALE_DAYS})`);
   }
   return { rows, main, problems, exit: problems.length ? 1 : 0, notPinned: NOT_PINNED };

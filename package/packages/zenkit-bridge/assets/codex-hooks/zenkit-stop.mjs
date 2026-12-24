@@ -5,6 +5,8 @@
  */
 import { createInterface } from "node:readline";
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { codexStopSinalState } from "./zenkit-sinal-awaiting.mjs";
 import { sendSinal } from "./zenkit-sinal-lib.mjs";
 import { buildQuotaPayload, buildUsageReport, readCodexRollout, sendQuota } from "./codex-usage.mjs";
@@ -17,7 +19,13 @@ import {
   readCodexUsage,
   sendUsage,
 } from "./zenkit-usage-lib.mjs";
-import { goalPointerPresent, loadActiveGoal, resolveRoot } from "./zenkit-goal-lib.mjs";
+import {
+  chooseStopBridge,
+  goalPointerPresent,
+  loadActiveGoal,
+  readBridgePointer,
+  resolveRoot,
+} from "./zenkit-goal-lib.mjs";
 
 const A2C_REMINDER =
   "[zenkit] A2c: encerramentos precisam opções de próximos passos (recomendada primeiro); A9: após edição, rode tsc --noEmit e testes do pacote tocado antes de marcar code-complete.";
@@ -61,11 +69,14 @@ if (pointerPresent && activeGoal === null) {
   warnStop("goal ativo órfão ou id inválido em .zenkit/goal/active; Stop não bloqueia o turno.");
 }
 
+// The pinned build (~/.zenkit/bridge-current.json) wins; argv is the fallback. Without either, no spawn.
+const bridge = chooseStopBridge(readBridgePointer(homedir()), process.argv[2], existsSync);
+
 let continuation = "";
 
-if (goalActive && process.argv[2]) {
+if (goalActive && bridge) {
   try {
-    const result = spawnSync(process.execPath, [process.argv[2], "goal", "on-stop", "--runtime", "codex"], {
+    const result = spawnSync(process.execPath, [bridge, "goal", "on-stop", "--runtime", "codex"], {
       cwd,
       encoding: "utf8",
       input: JSON.stringify(payload),
