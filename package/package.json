@@ -1,6 +1,6 @@
 {
   "name": "@zenrick/zenkit",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "license": "Apache-2.0",
   "description": "Agentes, skills e regras para assistentes de IA (Cursor, Claude Code, Codex, Gemini CLI), com camadas privadas por pessoa. npx @zenrick/zenkit init",
   "author": "Zenrick",

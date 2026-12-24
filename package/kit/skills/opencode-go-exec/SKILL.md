@@ -98,7 +98,7 @@ LOG="$GITDIR/zenkit-quality.log"
 ( bash scripts/quality.sh; echo "QUALITY_EXIT=$?" ) > "$LOG" 2>&1 < /dev/null &
 ```
 
-Poll with short calls, never by waiting inside a 120 s call: `tail -n 5 "$LOG"` until the `QUALITY_EXIT=` line appears. Only `QUALITY_EXIT=0` clears the push. Any other value is a failure: do not try to push.
+Poll with short calls, never by waiting inside a 120 s call: `tail -n 5 "$LOG"` until the `QUALITY_EXIT=` line appears. Only `QUALITY_EXIT=0` clears the push. Any other value is a failure: do not try to push. `QUALITY_EXIT=75` is not a failed test: the gate did not run because the machine had no free memory (`sem memoria, nao executado`). Free memory and run it again.
 
 With `QUALITY_EXIT=0`, the receipt is in `$GITDIR/zenkit-quality-pass` (lines `HEAD_SHA=` and `TREE_SHA=`). Then:
 
