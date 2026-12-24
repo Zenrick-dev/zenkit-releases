@@ -115,6 +115,19 @@ if (questionLoopBlocked(name, input)) {
 
 const hookCwd = typeof payload.cwd === "string" && payload.cwd ? payload.cwd : process.cwd();
 
+// Kill guard (DEM-NEX-SEC-244): stopping programs by name. Fails open on its own error.
+try {
+  const { evaluateKillGuard } = await import("./zenkit-kill-guard-lib.mjs");
+  const command = typeof input.command === "string" ? input.command : undefined;
+  const kill = evaluateKillGuard(command, process.env);
+  if (kill) {
+    deny(kill.reason);
+    process.exit(0);
+  }
+} catch (err) {
+  process.stderr.write(`[zenkit-kill-guard] skipped: ${err instanceof Error ? err.message : String(err)}\n`);
+}
+
 try {
   const { guardCall: guardDelete } = await import("./zenkit-delete-guard-runtime.mjs");
   const del = guardDelete({

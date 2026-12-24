@@ -52,11 +52,25 @@ export function clearRulesetCache() {
   cache.clear();
 }
 
+// Bun on Windows can report a first spawn as ETIMEDOUT after a few ms (DEM-ZNK-BUG-658). A timeout
+// well under the limit is retried; a real one is thrown as before.
+function execFileSyncRetry(file, args, options, retries = 2) {
+  for (let attempt = 0; ; attempt++) {
+    const started = Date.now();
+    try {
+      return execFileSync(file, args, options);
+    } catch (err) {
+      const falseTimeout = err?.code === "ETIMEDOUT" && Date.now() - started < options.timeout / 2;
+      if (!falseTimeout || attempt >= retries) throw err;
+    }
+  }
+}
+
 export function loadRulesetFromGit(repoRoot, ref) {
   const key = `${repoRoot}\0${ref}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.ruleset;
-  const raw = execFileSync(
+  const raw = execFileSyncRetry(
     "git",
     ["-C", repoRoot, "show", `${ref}:kit/contracts/zenkit-rules.v1.json`],
     { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true },

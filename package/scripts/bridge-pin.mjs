@@ -42,7 +42,7 @@ export const HOOK_SUBCOMMANDS = [
   "cursor-usage-hook",
 ];
 
-/** Files that can hold bridge paths, relative to the home folder. kind: json, cmd (plain text) or toml. */
+/** Files that can hold bridge paths, relative to the home folder. kind: json, cmd (plain text), toml or js (one BRIDGE string). */
 export const PIN_FILES = [
   { id: "claude-hooks", rel: ".claude/settings.json", kind: "json" },
   { id: "claude-mcp", rel: ".claude.json", kind: "json" },
@@ -53,10 +53,44 @@ export const PIN_FILES = [
   { id: "service-daemon", rel: "AppData/Local/ZenKit/daemon-loop.cmd", kind: "cmd" },
   { id: "service-probe", rel: ".zenkit/probe/run-probe.cmd", kind: "cmd" },
   { id: "antigravity-hooks", rel: ".gemini/config/hooks.json", kind: "json" },
+  { id: "board-config", rel: ".config/zenkit/board.json", kind: "json" },
+  { id: "opencode-board", rel: ".config/opencode/plugins/zenkit-board.js", kind: "js" },
 ];
 
 /** latin1 maps every byte to one char, so reading and writing back is byte-exact for cmd and toml files. */
-const ENCODING = { json: "utf8", cmd: "latin1", toml: "latin1" };
+const ENCODING = { json: "utf8", cmd: "latin1", toml: "latin1", js: "latin1" };
+
+// The two locations added for the OpenCode board. A bridge path with a space is not read by BRIDGE_INDEX_RE,
+// so these files are refused (never skipped silently) when they hold such a path.
+const NEW_LOCATION_IDS = new Set(["board-config", "opencode-board"]);
+const SPACED_REASON = "referencia ao bridge com caminho que o pin nao reescreve (espaco no caminho?); arquivo nao alterado";
+const JS_BRIDGE_RE = /^([ \t]*const BRIDGE = ")((?:[^"\\\r\n]|\\.)*)(";)/m;
+
+/** The BRIDGE string value of zenkit-board.js, unescaped as JS reads it; null when the line is absent. */
+function jsBridgeValue(text) {
+  const m = text.match(JS_BRIDGE_RE);
+  if (!m) return null;
+  try {
+    return JSON.parse(`"${m[2]}"`);
+  } catch {
+    return null;
+  }
+}
+
+/** Bridge references of zenkit-board.js. */
+// A match that does not start a path (a space before it) means the path is not readable: no refs, so it is refused.
+function jsRefs(text) {
+  const value = jsBridgeValue(text);
+  if (value === null) return [];
+  const matches = [...value.matchAll(BRIDGE_INDEX_RE)];
+  if (matches.some((m) => !startsPath(value, m.index))) return [];
+  return matches.map((m) => toSlash(m[0]));
+}
+
+/** A new location with no readable reference but a bridge path in its text is refused. */
+function unreadableBridgeRef(id, text, refsFound) {
+  return NEW_LOCATION_IDS.has(id) && refsFound === 0 && /zenkit-bridge[\\/]+dist[\\/]+index\.js/.test(text);
+}
 
 export const POINTER_REL = ".zenkit/bridge-current.json";
 export const BACKUP_REL = ".zenkit/backups";
@@ -323,6 +357,16 @@ export function planCmdPin(text, build, home) {
   return { state: "a fixar", changes, next: text.replace(CMD_BRIDGE_RE, () => build.indexWin) };
 }
 
+/** zenkit-board.js: only the string of the BRIDGE line changes, written as a JS string with doubled backslashes. */
+function planJsPin(text, build) {
+  const refs = jsRefs(text);
+  if (refs.length === 0) return { state: "sem referencia", changes: [], next: text };
+  const changes = [...new Set(refs)].filter((ref) => ref !== build.index).map((from) => ({ from, to: build.index }));
+  if (changes.length === 0) return { state: "ja no alvo", changes: [], next: text };
+  const literal = JSON.stringify(build.indexWin).slice(1, -1);
+  return { state: "a fixar", changes, next: text.replace(JS_BRIDGE_RE, (_match, pre, _body, post) => pre + literal + post) };
+}
+
 function planJsonPin(refs, build) {
   if (refs.length === 0) return { state: "sem referencia", changes: [] };
   const changes = [...new Set(refs)].filter((ref) => ref !== build.index).map((from) => ({ from, to: build.index }));
@@ -337,15 +381,21 @@ export function readLocations(home) {
     const text = readFileSync(file, ENCODING[loc.kind]);
     if (loc.kind === "json") {
       const parsed = JSON.parse(text);
+      const refs = [...new Set(findBridgeRefs(parsed))];
       return {
         ...loc,
         file,
         present: true,
         text,
         parsed,
-        refs: [...new Set(findBridgeRefs(parsed))],
+        refs,
         hookScripts: findStopScripts(parsed),
+        ...(unreadableBridgeRef(loc.id, text, refs.length) ? { readError: SPACED_REASON } : {}),
       };
+    }
+    if (loc.kind === "js") {
+      const refs = [...new Set(jsRefs(text))];
+      return { ...loc, file, present: true, text, refs, ...(unreadableBridgeRef(loc.id, text, refs.length) ? { readError: SPACED_REASON } : {}) };
     }
     if (loc.kind === "cmd") return { ...loc, file, present: true, text, refs: [...new Set(cmdRefs(text, home))] };
     try {
@@ -449,7 +499,9 @@ function planLocation(loc, build, home) {
       ? planJsonPin(loc.refs, build)
       : loc.kind === "cmd"
         ? planCmdPin(loc.text, build, home)
-        : planTomlPin(loc.text, build);
+        : loc.kind === "js"
+          ? planJsPin(loc.text, build)
+          : planTomlPin(loc.text, build);
   // The Antigravity command is written unquoted (antigravityStopCommand), so a path with spaces cannot be pinned.
   if (loc.id === "antigravity-hooks" && planned.state === "a fixar" && /\s/.test(build.index)) {
     return { ...base, state: "recusado", reason: "caminho do build tem espaco; o comando do Antigravity nao e entre aspas", changes: [] };
@@ -587,6 +639,7 @@ async function benchHook(index) {
 /** The bridge references a text holds, read with the same finders status uses. */
 function textRefs(kind, text, home) {
   if (kind === "json") return findBridgeRefs(JSON.parse(text));
+  if (kind === "js") return jsRefs(text);
   if (kind === "cmd") return cmdRefs(text, home);
   return tomlRefs(text);
 }
@@ -599,7 +652,9 @@ function rewriteLocation(loc, build, home) {
   const next =
     loc.kind === "json"
       ? JSON.stringify(rewriteBridgeRefs(loc.parsed, build.index), null, detectIndent(loc.text)) + "\n"
-      : (loc.kind === "cmd" ? planCmdPin(loc.text, build, home) : planTomlPin(loc.text, build)).next;
+      : loc.kind === "js"
+        ? planJsPin(loc.text, build).next
+        : (loc.kind === "cmd" ? planCmdPin(loc.text, build, home) : planTomlPin(loc.text, build)).next;
   const leftovers = textRefs(loc.kind, next, home).filter((ref) => ref !== build.index);
   return { next, leftovers };
 }

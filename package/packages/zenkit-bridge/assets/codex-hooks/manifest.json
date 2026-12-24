@@ -11,6 +11,7 @@
   "zenkit-egress-runtime.mjs",
   "zenkit-delete-guard-lib.mjs",
   "zenkit-delete-guard-runtime.mjs",
+  "zenkit-kill-guard-lib.mjs",
   "zenkit-rule-contract-lib.mjs",
   "zenkit-rule-contract-runtime.mjs",
   "zenkit-rule-contract-pretooluse.mjs",

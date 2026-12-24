@@ -13,7 +13,18 @@ $OPENCODE_HOST_NAMES = '^(OpenCode|opencode|opencode-cli)(\.exe)?$'
 $PYTHON_NAME_PATTERN = '^python'
 $NODE_NAME_PATTERN = '^(node|bun)(\.exe)?$'
 $UUID_PATTERN = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}'
-$SECRET_ARG_PATTERN = '(?i)((?:--?|/)[\w-]*(?:api[-_]?key|token|secret|password|auth)[\w-]*[=\s]+)\S+'
+# Secret names: `auth(?!or)` keeps --author from matching. A value is a double-quoted string
+# (escaped quotes allowed), a single-quoted string, or a bare word; an unclosed quote runs to the end.
+$SECRET_NAME_PATTERN = '(?:api[-_]?key|token|secret|password|auth(?!or))'
+$SECRET_VALUE_PATTERN = '(?:"(?:[^"\\]|\\.)*(?:"|$)|''[^'']*(?:''|$)|\S+)'
+# Group 1 is the name and its separator: `--name value`, `--name=value`, `/name value`, or
+# `NAME=value` / `$env:NAME = value` (environment style, also before the command).
+$SECRET_ARG_PATTERN = '(?i)((?:--?|/)[\w-]*' + $SECRET_NAME_PATTERN + '[\w-]*[=\s]+|(?<![\w.-])(?:\$env:)?\w*' + $SECRET_NAME_PATTERN + '\w*\s*=\s*)' + $SECRET_VALUE_PATTERN
+# Header style `X-Api-Key: value` (name must contain a hyphen, so `token: x` in prose is kept);
+# the value stops at whitespace or a quote, so a closing quote survives.
+$SECRET_HEADER_PATTERN = '(?i)((?<![\w.-])(?=[\w-]*-)[\w-]*' + $SECRET_NAME_PATTERN + '[\w-]*:\s*)[^\s"'']+'
+# Password in a URL: scheme://user:password@host (the password stops at the @ or a slash).
+$URL_PASSWORD_PATTERN = '(?i)([a-z][a-z0-9+.-]*://[^\s:/@]*:)[^\s@/]+(?=@)'
 $MAX_CMDLINE_LENGTH = 200
 $MAX_CHILD_CMD_LENGTH = 80
 $TICKS_PER_SECOND = 10000000
@@ -289,6 +300,8 @@ function Format-CommandLine {
     param([AllowEmptyString()][AllowNull()] [string]$CommandLine, [int]$MaxLength = $MAX_CMDLINE_LENGTH)
     if (-not $CommandLine) { return '' }
     $redacted = $CommandLine -replace $SECRET_ARG_PATTERN, '$1***'
+    $redacted = $redacted -replace $SECRET_HEADER_PATTERN, '$1***'
+    $redacted = $redacted -replace $URL_PASSWORD_PATTERN, '$1***'
     $redacted = $redacted -replace '(?i)(bearer\s+)\S+', '$1***'
     if ($redacted.Length -le $MaxLength) { return $redacted }
     return $redacted.Substring(0, $MaxLength) + '...'

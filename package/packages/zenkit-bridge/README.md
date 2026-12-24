@@ -357,6 +357,17 @@ Vale só nos despachos de escrita do Claude e do Cursor, em que ninguém está o
 
 - Cada decisão vira uma linha em `~/.zenkit/install-guard.jsonl`. Escopos que o `.npmrc` manda para outro registro nunca são enviados para consulta, e as linhas de credencial do `.npmrc` não são lidas.
 
+## Guardas de comando (hooks de shell)
+
+| Guarda | O que nega | Desligar (no ambiente do hook) |
+| --- | --- | --- |
+| Egress (ADR-0047) | envio a destino que o pedido do usuário não citou | `ZENKIT_EGRESS_MODE=off` |
+| Delete (DEM-CLA-FEA-157) | remoção recursiva fora das raízes permitidas, ou por link | `ZENKIT_DELETE_GUARD_MODE=off` |
+| Instalação (DEM-ZNK-SEC-123) | pacote fora da vistoria | `ZENKIT_INSTALL_GUARD=off` |
+| Kill (DEM-NEX-SEC-244) | encerrar programas pelo nome (`node`, `python`, `chrome`...), que pararia os de outras sessões | `ZENKIT_KILL_GUARD=off` |
+
+A guarda de kill nega antes de rodar e vale para Claude Code, Codex, OpenCode e Cursor. Para parar um processo seu, guarde o PID que você abriu, ou ache-o pela porta (`netstat -ano | grep ":4556 "`) e encerre só esse PID. Um erro dentro da guarda deixa o comando passar e vai para o stderr. O que ela não vê: nome montado em variável, arquivo de script e alias.
+
 ## Executar script remoto (`remote-run`)
 
 Comando ssh inline digitado no PowerShell quebra com frequência: `$(...)` roda do
