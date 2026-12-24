@@ -10,7 +10,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { generateKit, emitPluginPackage, masterFile } from "./generate.mjs";
+import { generateKit, emitPluginPackage, isGeneratedByZenKit, masterFile } from "./generate.mjs";
 import { loadBundleFiles, resolveBundle } from "./bundle.mjs";
 import { applySlots } from "./layers.mjs";
 import { levelTwoHeadings, missingHeadings } from "./ruleset-core.mjs";
@@ -643,7 +643,7 @@ async function main() {
       continue;
     }
     const homeBody = await fs.readFile(file, "utf8");
-    if (!homeBody.includes("Gerado de `kit/rules/ZENKIT.mdc`")) {
+    if (!isGeneratedByZenKit(homeBody)) {
       warn(
         `${label} não foi gerado pelo ZenKit: o ${tool} roda com regras defasadas. Rode o generate com target na home.`,
       );
@@ -755,6 +755,7 @@ async function main() {
     for (const problem of problems) fail(problem);
   }
   checkDefenderHost();
+  checkAvatarHost();
 
   process.stdout.write("\n");
   if (failed === 0) {
@@ -791,6 +792,30 @@ function checkDefenderHost() {
     else warn(`defender: not excluded [${missing.join(", ") || "-"}], stdio MCPs per Claude launch [${pending.join(", ") || "-"}]; run: zenkit-bridge defender fix`);
   } catch {
     warn("defender check returned unreadable output");
+  }
+}
+
+/**
+ * Kyron avatar (DEM-ZNK-FEA-569): warns when the avatar is closed, disconnected or has an update
+ * waiting. Silent when this machine has no record. Never fails the doctor.
+ */
+function checkAvatarHost() {
+  const cli = path.join(ROOT, "packages", "zenkit-bridge", "dist", "index.js");
+  if (!existsSync(cli)) return;
+  const r = spawnSync(process.execPath, [cli, "host", "avatar", "--json"], { encoding: "utf8", timeout: 30000 });
+  if (r.status !== 0) {
+    warn(`avatar check did not run (${(r.stderr || "").trim().split("\n")[0] || "exit " + r.status})`);
+    return;
+  }
+  try {
+    const j = JSON.parse(r.stdout.trim().split("\n").pop());
+    if (j.state === "sem-registro") return;
+    if (j.state === "aberto") ok(`avatar do Kyron aberto, versão ${j.version}`);
+    else if (j.state === "fechado") warn("avatar do Kyron fechado: pedidos de aprovação não chegam até ele abrir");
+    else if (j.state === "desconectado") warn("avatar do Kyron sem conexão: pedidos de aprovação podem não chegar");
+    else if (j.state === "desatualizado") warn(`avatar do Kyron com a versão ${j.updateVersion ?? "nova"} pronta e não instalada`);
+  } catch {
+    warn("avatar check returned unreadable output");
   }
 }
 

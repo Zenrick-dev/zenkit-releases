@@ -457,7 +457,14 @@ async function readRulesetAppend() {
   );
 }
 
-const GENERATED_MARK = "Gerado de `kit/rules/ZENKIT.mdc`";
+/** Source named in the header of every entry point ZenKit writes: the full master or the public one. */
+const GENERATED_FROM_FULL = "Gerado de `kit/rules/ZENKIT.mdc`";
+const GENERATED_FROM_PUBLIC = "Gerado de `kit/masters/publico.mdc`";
+
+/** True when the text carries a header ZenKit wrote, whichever master it was rendered from. */
+export function isGeneratedByZenKit(text) {
+  return text.includes(GENERATED_FROM_FULL) || text.includes(GENERATED_FROM_PUBLIC);
+}
 
 const MAPA_DEPLOY_TABLE_HEADING = "### Mapa de ambientes por serviço";
 const MAPA_DEPLOY_RULESET_LINE =
@@ -500,7 +507,7 @@ async function dropHomeRootAgents(target) {
     } catch {
       continue;
     }
-    if (content.includes(GENERATED_MARK)) {
+    if (isGeneratedByZenKit(content)) {
       await beforeRemoveTracked(rootFile);
       await fs.rm(rootFile, { force: true });
     }
@@ -614,10 +621,11 @@ async function writeClaudeMd(
       append: rulesetAppend,
     },
   ];
+  const generatedFrom = masterPath === MASTER_PUBLIC ? GENERATED_FROM_PUBLIC : GENERATED_FROM_FULL;
   for (const { file, title, append } of headers) {
     const header =
       `# ${title}\n\n` +
-      "> Gerado de `kit/rules/ZENKIT.mdc` (fonte única). Não editar à mão.\n\n";
+      `> ${generatedFrom} (fonte única). Não editar à mão.\n\n`;
     const extra = append ?? "";
     const text = header + body.trimStart() + extra;
     if (backupStamp) await writeFileWithBackup(file, text, backupStamp);

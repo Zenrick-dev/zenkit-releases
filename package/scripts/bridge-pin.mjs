@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * bridge-pin (DEM-ZNK-DEB-228): points the Claude, Cursor and Codex hooks and MCP entries of one
- * machine at one versioned zenkit-bridge build, and returns them to the previous state in one command.
+ * bridge-pin (DEM-ZNK-DEB-228): points the Claude, Cursor and Codex hooks and MCP entries, the Codex MCP
+ * entry and the background service of one machine at one versioned zenkit-bridge build, and returns them
+ * to the previous state in one command.
  *
  *   node scripts/bridge-pin.mjs                          plan only (default, changes nothing)
  *   node scripts/bridge-pin.mjs --target <build-dir>     plan for that build
@@ -10,10 +11,13 @@
  *   node scripts/bridge-pin.mjs status                   version of each pinned location vs origin/main
  *
  * Rules: no symlink or junction is ever written (the pointer is a plain JSON file with the active sha;
- * settings carry the versioned path directly). Writes are atomic (temp file + rename) and every JSON file
- * is parsed again after writing. --apply refuses unless the target answers --mcp initialize, each hook
- * subcommand, and the hook benchmark. Open sessions keep their old MCP process until they restart; this
- * command does not stop anything.
+ * settings carry the versioned path directly). Writes are atomic (temp file + rename) and every file is
+ * read back after writing. Only the bridge path text changes: JSON is re-serialized with its own indent;
+ * the service .cmd and the Codex TOML are edited as bytes (latin1 maps every byte to one char, so CRLF and
+ * all other bytes stay). --apply refuses unless the target answers --mcp initialize, each hook subcommand,
+ * and the hook benchmark, and refuses when any location cannot be changed safely. Open sessions keep their
+ * old MCP process until they restart; the background service keeps its old version until its task restarts.
+ * This command does not stop anything.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -23,6 +27,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const STALE_DAYS = 7;
+export const SERVICE_TASK = "ZenKitDaemonLoop";
 export const HOOK_SUBCOMMANDS = [
   "arg-guard-hook",
   "egress-guard-hook",
@@ -32,7 +37,7 @@ export const HOOK_SUBCOMMANDS = [
   "cursor-usage-hook",
 ];
 
-/** Settings files that can hold bridge paths, relative to the home folder. */
+/** Files that can hold bridge paths, relative to the home folder. kind: json, cmd (plain text) or toml. */
 export const PIN_FILES = [
   { id: "claude-hooks", rel: ".claude/settings.json", kind: "json" },
   { id: "claude-mcp", rel: ".claude.json", kind: "json" },
@@ -40,7 +45,11 @@ export const PIN_FILES = [
   { id: "cursor-mcp", rel: ".cursor/mcp.json", kind: "json" },
   { id: "codex-hooks", rel: ".codex/hooks.json", kind: "json" },
   { id: "codex-config", rel: ".codex/config.toml", kind: "toml" },
+  { id: "service-daemon", rel: "AppData/Local/ZenKit/daemon-loop.cmd", kind: "cmd" },
 ];
+
+/** latin1 maps every byte to one char, so reading and writing back is byte-exact for cmd and toml files. */
+const ENCODING = { json: "utf8", cmd: "latin1", toml: "latin1" };
 
 export const POINTER_REL = ".zenkit/bridge-current.json";
 export const BACKUP_REL = ".zenkit/backups";
@@ -48,24 +57,23 @@ export const BACKUP_REL = ".zenkit/backups";
 /** Paths this command does not change, with the reason. Printed in every plan and status. */
 export const NOT_PINNED = [
   {
-    what: "daemon (tarefa agendada ZenKitDaemonLoop)",
-    path: "<home>/AppData/Local/ZenKit/loop-dist/dist/index.js",
-    why: "a tarefa agendada guarda o caminho fora dos JSON: trocar exige schtasks, fora deste comando",
-  },
-  {
     what: "MCP de projeto (.mcp.json dentro de cada repositorio)",
     path: "<cada repositorio>/.mcp.json",
     why: "nao varrido: so os arquivos de PIN_FILES na pasta do usuario",
-  },
-  {
-    what: "config TOML do Codex",
-    path: ".codex/config.toml",
-    why: "sem leitor TOML no repositorio: nao e reescrito, so listado quando referencia o bridge",
   },
 ];
 
 // A path that ends in zenkit-bridge/dist/index.js (any separator, any drive). loop-dist paths do not match.
 const BRIDGE_INDEX_RE = /((?:[A-Za-z]:)?[\\/][^\s"'<>|]*?zenkit-bridge[^\s"'<>|]*?)[\\/]dist[\\/]index\.js/g;
+
+// Service line in daemon-loop.cmd: the old daemon path (ZenKit\loop-dist\dist\index.js) or a builds path
+// (zenkit-bridge-builds\<sha>\packages\zenkit-bridge\dist\index.js). Nothing else in the file matches.
+const CMD_BRIDGE_RE =
+  /(?:[A-Za-z]:)?[\\/][^\s"'<>|]*?(?:[\\/]ZenKit[\\/]loop-dist|[\\/]zenkit-bridge-builds[\\/][^\s"'<>|\\/]+[\\/]packages[\\/]zenkit-bridge)[\\/]dist[\\/]index\.js/g;
+
+const CODEX_TABLE_HEADER_RE = /^[ \t]*\[mcp_servers\.zenkit-bridge\][ \t\r]*(?:#[^\n]*)?$/m;
+const TOML_HEADER_RE = /^[ \t]*\[/m;
+const ARGS_OPEN_RE = /^[ \t]*args[ \t]*=[ \t]*\[/m;
 
 /** Every bridge path (dist/index.js) found in the string values of a parsed JSON document. */
 export function findBridgeRefs(value, out = []) {
@@ -95,15 +103,15 @@ function detectIndent(text) {
   return m ? m[0] : 2;
 }
 
-export function sha256(text) {
-  return createHash("sha256").update(text).digest("hex");
+export function sha256(content) {
+  return createHash("sha256").update(content).digest("hex");
 }
 
 /** Writes through a temp file in the same folder, then renames it over the target. */
 export function writeFileAtomic(file, content) {
   const tmp = `${file}.bridge-pin-${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
   try {
-    writeFileSync(tmp, content, "utf8");
+    writeFileSync(tmp, content);
     renameSync(tmp, file);
   } catch (error) {
     try {
@@ -123,15 +131,169 @@ function isLink(file) {
   }
 }
 
+/** Every bridge path of a cmd file, with forward slashes. */
+export function cmdRefs(text) {
+  return [...text.matchAll(CMD_BRIDGE_RE)].map((m) => m[0].replace(/\\/g, "/"));
+}
+
+// ---- TOML: no parser is available, so only string tokens are read and only the target path text changes.
+
+function lineOf(text, pos) {
+  return text.slice(0, pos).split("\n").length;
+}
+
+/** Reads the TOML string that starts at start. start/end include the quotes; value is the decoded text. */
+function readTomlString(text, start) {
+  const quote = text[start];
+  const fence = quote.repeat(3);
+  if (text.startsWith(fence, start)) {
+    const close = text.indexOf(fence, start + 3);
+    if (close === -1) throw new Error(`string multilinha sem fechamento na linha ${lineOf(text, start)}`);
+    return { start, end: close + 3, quote, multiline: true, plain: false, value: text.slice(start + 3, close) };
+  }
+  let j = start + 1;
+  while (j < text.length && text[j] !== quote) {
+    if (text[j] === "\n") throw new Error(`string sem fechamento na linha ${lineOf(text, start)}`);
+    j += quote === '"' && text[j] === "\\" ? 2 : 1;
+  }
+  if (j >= text.length) throw new Error(`string sem fechamento na linha ${lineOf(text, start)}`);
+  const raw = text.slice(start + 1, j);
+  if (quote === "'") return { start, end: j + 1, quote, multiline: false, plain: true, value: raw };
+  return {
+    start,
+    end: j + 1,
+    quote,
+    multiline: false,
+    // Only \\ and \" are escapes this command can write back byte for byte.
+    plain: !raw.replace(/\\["\\]/g, "").includes("\\"),
+    value: raw.replace(/\\(["\\])/g, "$1"),
+  };
+}
+
+/** Every string token of a TOML text. Comments are skipped. Throws on an unterminated string. */
+function scanTomlStrings(text) {
+  const tokens = [];
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === "#") {
+      const nl = text.indexOf("\n", i);
+      i = nl === -1 ? text.length : nl;
+    } else if (c === '"' || c === "'") {
+      const token = readTomlString(text, i);
+      tokens.push(token);
+      i = token.end;
+    } else {
+      i++;
+    }
+  }
+  return tokens;
+}
+
+function bridgeMatches(value) {
+  return [...value.matchAll(BRIDGE_INDEX_RE)].map((m) => m[0]);
+}
+
+/** Every bridge path of a Codex TOML text (any table), with forward slashes. */
+export function tomlRefs(text) {
+  return scanTomlStrings(text)
+    .flatMap((token) => bridgeMatches(token.value))
+    .map((ref) => ref.replace(/\\/g, "/"));
+}
+
+/** The [mcp_servers.zenkit-bridge] section: text offsets from after its header to the next table header. */
+function findCodexTable(text) {
+  const head = CODEX_TABLE_HEADER_RE.exec(text);
+  if (!head) return null;
+  const start = head.index + head[0].length;
+  const next = TOML_HEADER_RE.exec(text.slice(start));
+  return { start, end: next ? start + next.index : text.length };
+}
+
+const closesArray = (gap) => gap.replace(/#[^\n]*/g, "").includes("]");
+
+/** The string tokens inside the args array of the table, or null when the table has no closed args array. */
+function argsTokens(text, table, tokens) {
+  const open = ARGS_OPEN_RE.exec(text.slice(table.start, table.end));
+  if (!open) return null;
+  let pos = table.start + open.index + open[0].length;
+  const inside = [];
+  for (const token of tokens) {
+    if (token.start < pos || token.start >= table.end) continue;
+    if (closesArray(text.slice(pos, token.start))) return inside;
+    inside.push(token);
+    pos = token.end;
+  }
+  return closesArray(text.slice(pos, table.end)) ? inside : null;
+}
+
+function encodeBasic(value) {
+  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+/**
+ * Plan for the Codex config: exactly one bridge path, inside args of [mcp_servers.zenkit-bridge], is
+ * replaced by the target. Zero in args (and none elsewhere) is "sem referencia". Anything else that
+ * would need a guess (two in args, a path outside args or outside the table) is refused, not touched.
+ */
+export function planTomlPin(text, build) {
+  const unchanged = (state, extra = {}) => ({ state, changes: [], next: text, ...extra });
+  const refuse = (reason) => unchanged("recusado", { reason });
+  let tokens;
+  try {
+    tokens = scanTomlStrings(text);
+  } catch (error) {
+    return refuse(`nao foi possivel ler o TOML: ${error.message}`);
+  }
+  const total = tokens.reduce((n, token) => n + bridgeMatches(token.value).length, 0);
+  if (total === 0) return unchanged("sem referencia");
+  const table = findCodexTable(text);
+  const args = table ? argsTokens(text, table, tokens) : null;
+  if (!args) return refuse("referencia fora de args de [mcp_servers.zenkit-bridge]");
+  const hits = args.flatMap((token) => bridgeMatches(token.value).map((match) => ({ token, match })));
+  if (hits.length !== total) return refuse("ha referencia fora de args de [mcp_servers.zenkit-bridge]");
+  if (hits.length > 1) return refuse(`${hits.length} ocorrencias em args; so uma e aceita`);
+  const [{ token, match }] = hits;
+  if (match.replace(/\\/g, "/") === build.index) return unchanged("ja no alvo");
+  if (token.multiline || !token.plain) return refuse("string com escape ou multilinha: nao reescrevo");
+  const value = token.value.replace(match, () => build.indexWin);
+  if (token.quote === "'" && /['\r\n]/.test(value)) return refuse("caminho com aspas simples: nao reescrevo");
+  const raw = token.quote === "'" ? value : encodeBasic(value);
+  const next = text.slice(0, token.start) + token.quote + raw + token.quote + text.slice(token.end);
+  return { state: "a fixar", changes: [{ from: match.replace(/\\/g, "/"), to: build.indexWin }], next };
+}
+
+/** Plan for the service .cmd: every bridge path (old daemon form or builds form) becomes the target. */
+export function planCmdPin(text, build) {
+  const refs = cmdRefs(text);
+  if (refs.length === 0) return { state: "sem referencia", changes: [], next: text };
+  const changes = [...new Set(refs)].filter((ref) => ref !== build.index).map((from) => ({ from, to: build.indexWin }));
+  if (changes.length === 0) return { state: "ja no alvo", changes: [], next: text };
+  return { state: "a fixar", changes, next: text.replace(CMD_BRIDGE_RE, () => build.indexWin) };
+}
+
+function planJsonPin(refs, build) {
+  if (refs.length === 0) return { state: "sem referencia", changes: [] };
+  const changes = [...new Set(refs)].filter((ref) => ref !== build.index).map((from) => ({ from, to: build.index }));
+  return { state: changes.length ? "a fixar" : "ja no alvo", changes };
+}
+
 /** Reads the locations that exist under home. Missing files are reported, not created. */
 export function readLocations(home) {
   return PIN_FILES.map((loc) => {
     const file = path.join(home, loc.rel);
     if (!existsSync(file)) return { ...loc, file, present: false };
-    const text = readFileSync(file, "utf8");
-    const parsed = loc.kind === "json" ? JSON.parse(text) : null;
-    const refs = loc.kind === "json" ? findBridgeRefs(parsed) : [...text.matchAll(BRIDGE_INDEX_RE)].map((m) => m[0]);
-    return { ...loc, file, present: true, text, parsed, refs: [...new Set(refs)] };
+    const text = readFileSync(file, ENCODING[loc.kind]);
+    if (loc.kind === "json") {
+      const parsed = JSON.parse(text);
+      return { ...loc, file, present: true, text, parsed, refs: [...new Set(findBridgeRefs(parsed))] };
+    }
+    if (loc.kind === "cmd") return { ...loc, file, present: true, text, refs: [...new Set(cmdRefs(text))] };
+    try {
+      return { ...loc, file, present: true, text, refs: [...new Set(tomlRefs(text))] };
+    } catch (error) {
+      return { ...loc, file, present: true, text, refs: [], readError: `nao foi possivel ler o TOML: ${error.message}` };
+    }
   });
 }
 
@@ -142,7 +304,33 @@ export function checkTarget(target) {
   if (isLink(dir)) return { ok: false, reason: `o build e um link; use a pasta versionada real: ${dir}` };
   const index = path.join(dir, "dist", "index.js");
   if (!existsSync(index)) return { ok: false, reason: `falta dist/index.js em ${dir}` };
-  return { ok: true, dir, index: index.replace(/\\/g, "/"), version: buildVersion(dir), sha: path.basename(dir) };
+  const forward = index.replace(/\\/g, "/");
+  return {
+    ok: true,
+    dir,
+    index: forward,
+    indexWin: forward.replace(/\//g, "\\"),
+    version: buildVersion(dir),
+    sha: buildSha(dir),
+  };
+}
+
+const BUILD_SEGMENT_RE = /(?:^|[\\/])zenkit-bridge-builds[\\/]([^\\/]+)/;
+
+/** The folder right after zenkit-bridge-builds (either separator), or null when the path has none. */
+function buildSegment(dir) {
+  return dir.match(BUILD_SEGMENT_RE)?.[1] ?? null;
+}
+
+/** Sha of a build: the segment after zenkit-bridge-builds, else the folder name (flat layouts). */
+export function buildSha(dir) {
+  return buildSegment(dir) ?? path.basename(dir);
+}
+
+/** Two locations are one version when they name the same build, whatever layout or separator they use. */
+function versionKey(dir) {
+  const segment = buildSegment(dir);
+  return segment ? `build:${segment}` : `path:${path.posix.normalize(dir.replace(/\\/g, "/"))}`;
 }
 
 function buildVersion(dir) {
@@ -153,24 +341,20 @@ function buildVersion(dir) {
   }
 }
 
+function planLocation(loc, build) {
+  const base = { id: loc.id, kind: loc.kind, file: loc.file };
+  if (!loc.present) return { ...base, state: "nao existe", changes: [] };
+  if (loc.readError) return { ...base, state: "recusado", reason: loc.readError, changes: [] };
+  const planned =
+    loc.kind === "json" ? planJsonPin(loc.refs, build) : loc.kind === "cmd" ? planCmdPin(loc.text, build) : planTomlPin(loc.text, build);
+  return { ...base, state: planned.state, changes: planned.changes, ...(planned.reason ? { reason: planned.reason } : {}) };
+}
+
 /** Plan: what would change, per location, and what stays as it is. */
 export function planPin(home, target) {
   const build = checkTarget(target);
   if (!build.ok) throw new Error(build.reason);
-  const locations = readLocations(home).map((loc) => {
-    if (!loc.present) return { id: loc.id, file: loc.file, state: "nao existe", changes: [] };
-    if (loc.kind === "toml") {
-      return loc.refs.length
-        ? { id: loc.id, file: loc.file, state: "not pinned (TOML)", refs: loc.refs, changes: [] }
-        : { id: loc.id, file: loc.file, state: "sem referencia", changes: [] };
-    }
-    const changes = [...new Set(loc.refs)].filter((ref) => ref.replace(/\//g, "/") !== build.index).map((ref) => ({
-      from: ref,
-      to: build.index,
-    }));
-    if (!loc.refs.length) return { id: loc.id, file: loc.file, state: "sem referencia", changes: [] };
-    return { id: loc.id, file: loc.file, state: changes.length ? "a fixar" : "ja no alvo", changes };
-  });
+  const locations = readLocations(home).map((loc) => planLocation(loc, build));
   return { build, locations, notPinned: NOT_PINNED, pointer: path.join(home, POINTER_REL) };
 }
 
@@ -179,7 +363,7 @@ export function formatPlan(plan, { applied = false } = {}) {
   lines.push(`bridge-pin ${applied ? "APLICADO" : "plano (dry run: nada foi escrito)"}`);
   lines.push(`alvo: ${plan.build.index}  versao ${plan.build.version}  sha ${plan.build.sha}`);
   for (const loc of plan.locations) {
-    lines.push(`- ${loc.id}: ${loc.file} [${loc.state}]`);
+    lines.push(`- ${loc.id}: ${loc.file} [${loc.state}${loc.reason ? `: ${loc.reason}` : ""}]`);
     for (const change of loc.changes) lines.push(`    ${change.from}  ->  ${change.to}`);
   }
   lines.push(`ponteiro (JSON, sem link): ${plan.pointer}`);
@@ -187,6 +371,18 @@ export function formatPlan(plan, { applied = false } = {}) {
   for (const item of plan.notPinned) lines.push(`  - ${item.what}: ${item.path} (${item.why})`);
   lines.push("Sessoes abertas mantem o processo MCP antigo ate reiniciar. Nada foi encerrado por este comando.");
   return lines.join("\n");
+}
+
+/** Shown after --apply wrote the service file. The tool never stops or starts the task. */
+export function serviceRestartNote() {
+  return [
+    `Servico ${SERVICE_TASK}: o agendador ja aponta para o build novo, mas o processo em execucao continua no antigo ate a tarefa reiniciar.`,
+    "Reinicie em PowerShell, nesta ordem:",
+    `  Stop-ScheduledTask -TaskName ${SERVICE_TASK}`,
+    "  (espere o estado da tarefa voltar a Ready: um Start enviado logo apos o Stop e ignorado enquanto a instancia antiga ainda fecha)",
+    `  Start-ScheduledTask -TaskName ${SERVICE_TASK}`,
+    "Esta ferramenta nao para nem inicia nada.",
+  ].join("\n");
 }
 
 /** Real validation: MCP initialize, each hook subcommand, and the hook benchmark (median of 5). */
@@ -275,7 +471,15 @@ async function benchHook(index) {
   return { ok: true, label: "benchmark egress-guard-hook", detail: `mediana ${times[2]} ms em 5 execucoes` };
 }
 
-/** Writes the plan. Every JSON file is parsed again from disk; any mismatch throws. */
+/** The new text of one location, from its current content. */
+function nextText(current, build) {
+  if (current.kind === "json") {
+    return JSON.stringify(rewriteBridgeRefs(current.parsed, build.index), null, detectIndent(current.text)) + "\n";
+  }
+  return (current.kind === "cmd" ? planCmdPin(current.text, build) : planTomlPin(current.text, build)).next;
+}
+
+/** Writes the plan. Every file is read back from disk and compared; any mismatch throws. */
 export function applyPin(home, target, { validate, now = () => new Date() } = {}) {
   return validate ? Promise.resolve(validate(checkTarget(target))).then((v) => writeAll(home, target, v, now)) : Promise.reject(new Error("validate obrigatorio"));
 }
@@ -286,6 +490,10 @@ function writeAll(home, target, validation, now) {
     throw new Error(`alvo reprovado, nada foi escrito:\n  ${failed.join("\n  ")}`);
   }
   const plan = planPin(home, target);
+  const refused = plan.locations.filter((loc) => loc.state === "recusado");
+  if (refused.length) {
+    throw new Error(`recusado, nada foi escrito:\n  ${refused.map((loc) => `${loc.id} (${loc.file}): ${loc.reason}`).join("\n  ")}`);
+  }
   const stamp = now().toISOString().replace(/[:.]/g, "-");
   const backupDir = path.join(home, BACKUP_REL, `bridge-pin-${stamp}`);
   mkdirSync(backupDir, { recursive: true });
@@ -293,24 +501,23 @@ function writeAll(home, target, validation, now) {
   const pointerFile = plan.pointer;
   manifest.pointerBefore = existsSync(pointerFile) ? readFileSync(pointerFile, "utf8") : null;
 
-  const jsonTargets = plan.locations.filter((loc) => loc.state === "a fixar");
-  for (const loc of jsonTargets) {
+  const toWrite = plan.locations.filter((loc) => loc.state === "a fixar");
+  for (const loc of toWrite) {
     const backup = path.join(backupDir, `${loc.id}.bak`);
     copyFileSync(loc.file, backup);
-    manifest.files.push({ id: loc.id, file: loc.file, backup, sha256: sha256(readFileSync(loc.file, "utf8")) });
+    manifest.files.push({ id: loc.id, kind: loc.kind, file: loc.file, backup, sha256: sha256(readFileSync(loc.file)) });
   }
   writeFileSync(path.join(backupDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
 
   const written = [];
-  for (const loc of jsonTargets) {
+  for (const loc of toWrite) {
     const current = readLocations(home).find((l) => l.id === loc.id);
-    const indent = detectIndent(current.text);
-    const next = JSON.stringify(rewriteBridgeRefs(current.parsed, plan.build.index), null, indent) + "\n";
-    writeFileAtomic(loc.file, next);
-    const back = JSON.parse(readFileSync(loc.file, "utf8"));
-    if (JSON.stringify(back) !== JSON.stringify(rewriteBridgeRefs(current.parsed, plan.build.index))) {
-      throw new Error(`releitura de ${loc.file} nao bateu com o esperado; restaure com --restore ${backupDir}`);
-    }
+    const next = nextText(current, plan.build);
+    const encoding = ENCODING[loc.kind];
+    writeFileAtomic(loc.file, Buffer.from(next, encoding));
+    const back = readFileSync(loc.file, encoding);
+    if (back !== next) throw new Error(`releitura de ${loc.file} nao bateu com o esperado; restaure com --restore ${backupDir}`);
+    if (loc.kind === "json") JSON.parse(back);
     written.push(loc.file);
   }
 
@@ -321,14 +528,15 @@ function writeAll(home, target, validation, now) {
   return { plan, written, backupDir, pointer: pointerFile };
 }
 
-/** Puts every file back from a backup made by applyPin, and restores the previous pointer content. */
+/** Puts every file back, byte for byte, from a backup made by applyPin, and restores the previous pointer. */
 export function restorePin(home, backupDir) {
   const manifest = JSON.parse(readFileSync(path.join(backupDir, "manifest.json"), "utf8"));
   const restored = [];
   for (const entry of manifest.files) {
-    const bytes = readFileSync(entry.backup, "utf8");
+    const bytes = readFileSync(entry.backup);
     writeFileAtomic(entry.file, bytes);
-    JSON.parse(readFileSync(entry.file, "utf8"));
+    if (!readFileSync(entry.file).equals(bytes)) throw new Error(`restauracao de ${entry.file} nao bateu com o backup`);
+    if (entry.kind === "json") JSON.parse(readFileSync(entry.file, "utf8"));
     restored.push(entry.file);
   }
   const pointerFile = path.join(home, POINTER_REL);
@@ -340,30 +548,40 @@ export function restorePin(home, backupDir) {
 
 /**
  * Status: the build behind each pinned location against origin/main. Exit 1 when the builds differ,
- * when a build is more than STALE_DAYS behind main, or when a date cannot be read (fail closed).
+ * when a build is more than STALE_DAYS behind main, when a date cannot be read, when a location points
+ * to a working checkout instead of a build, or when a file cannot be read (fail closed).
+ * isWorkingCheckout is injected.
  */
-export function statusPin(home, { mainInfo, buildCommitTime }) {
-  const locations = readLocations(home);
+export function statusPin(home, { mainInfo, buildCommitTime, isWorkingCheckout }) {
   const rows = [];
-  for (const loc of locations) {
-    if (!loc.present || loc.kind !== "json") continue;
+  const problems = [];
+  for (const loc of readLocations(home)) {
+    if (!loc.present) continue;
+    if (loc.readError) {
+      problems.push(`${loc.id}: ${loc.readError}`);
+      continue;
+    }
     const dirs = [...new Set(loc.refs.map((ref) => ref.replace(/[\\/]dist[\\/]index\.js$/, "")))];
-    for (const dir of dirs) rows.push({ id: loc.id, file: loc.file, dir, sha: path.basename(dir) });
+    for (const dir of dirs) rows.push({ id: loc.id, file: loc.file, dir, sha: buildSha(dir) });
   }
   const main = mainInfo();
-  const problems = [];
   if (rows.length === 0) problems.push("nenhuma referencia ao bridge nos arquivos fixados");
-  const distinct = new Set(rows.map((r) => r.dir));
-  if (distinct.size > 1) problems.push(`versoes diferentes: ${[...distinct].join(", ")}`);
+  const versions = new Map(rows.map((r) => [versionKey(r.dir), r.dir]));
+  if (versions.size > 1) problems.push(`versoes diferentes: ${[...versions.values()].join(", ")}`);
   for (const row of rows) {
+    if (isWorkingCheckout(row.dir)) {
+      row.status = `aponta para uma cópia de trabalho, não para um build: ${row.dir}`;
+      problems.push(`${row.id}: aponta para uma cópia de trabalho, não para um build: ${row.dir}`);
+      continue;
+    }
     const ts = buildCommitTime(row.sha);
     if (ts === null) {
-      row.status = "data do build desconhecida";
-      problems.push(`${row.id}: nao foi possivel ler a data do build ${row.sha}`);
+      row.status = `${row.sha} data do build desconhecida: ${row.dir}`;
+      problems.push(`${row.id}: data do build desconhecida: ${row.dir}`);
       continue;
     }
     const days = (main.ts - ts) / 86400;
-    row.status = days > STALE_DAYS ? `${Math.floor(days)} dias atras do main` : "em dia";
+    row.status = `${row.sha} ${days > STALE_DAYS ? `${Math.floor(days)} dias atras do main` : "em dia"}`;
     if (days > STALE_DAYS) problems.push(`${row.id}: ${Math.floor(days)} dias atras do main (limite ${STALE_DAYS})`);
   }
   return { rows, main, problems, exit: problems.length ? 1 : 0, notPinned: NOT_PINNED };
@@ -371,7 +589,7 @@ export function statusPin(home, { mainInfo, buildCommitTime }) {
 
 export function formatStatus(result) {
   const lines = [`origin/main ${result.main.sha} versao ${result.main.version} (${new Date(result.main.ts * 1000).toISOString().slice(0, 10)})`];
-  for (const row of result.rows) lines.push(`- ${row.id} (${row.file}): ${row.sha} ${row.status}`);
+  for (const row of result.rows) lines.push(`- ${row.id} (${row.file}): ${row.status}`);
   lines.push("nao fixado:");
   for (const item of result.notPinned) lines.push(`  - ${item.what}: ${item.path}`);
   if (result.problems.length) lines.push(`PROBLEMAS (exit 1):\n  ${result.problems.join("\n  ")}`);
@@ -379,10 +597,25 @@ export function formatStatus(result) {
   return lines.join("\n");
 }
 
+/**
+ * True when a .git entry sits at or above dir, going up to (not past) the zenkit-bridge-builds folder.
+ * Builds live under that folder, so a checkout is only found above the bridge, never above the builds.
+ */
+function hasGitAbove(dir) {
+  let current = path.resolve(dir);
+  for (;;) {
+    if (existsSync(path.join(current, ".git"))) return true;
+    const parent = path.dirname(current);
+    if (parent === current || path.basename(parent) === "zenkit-bridge-builds") return false;
+    current = parent;
+  }
+}
+
 /** Real git lookups for status. Returns null for a commit that is not in the repository. */
 export function gitInfo(repo) {
   const git = (args) => spawnSync("git", ["-C", repo, ...args], { encoding: "utf8" });
   return {
+    isWorkingCheckout: (dir) => hasGitAbove(dir),
     mainInfo() {
       const sha = git(["rev-parse", "--short", "origin/main"]).stdout.trim();
       const ts = Number(git(["log", "-1", "--format=%ct", "origin/main"]).stdout.trim());
@@ -438,6 +671,8 @@ export async function main(argv) {
   const result = await applyPin(opts.home, opts.target, { validate: () => validateBuild(build.index) });
   console.log(formatPlan(result.plan, { applied: true }));
   console.log(`escritos: ${result.written.join(", ") || "nenhum"}\nbackup: ${result.backupDir}\nrestauracao: node scripts/bridge-pin.mjs --restore "${result.backupDir}"`);
+  const service = result.plan.locations.find((loc) => loc.id === "service-daemon");
+  if (service && result.written.includes(service.file)) console.log(serviceRestartNote());
   return 0;
 }
 

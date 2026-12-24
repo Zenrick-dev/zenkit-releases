@@ -147,6 +147,23 @@ calls `browser lease` from `tool.execute.before` for `openchamber_web`, and
 releases on `session.idle`. Regenerate the installed plugin after upgrading the
 bridge; do not edit `~/.config/opencode/plugins/zenkit-board.js` by hand.
 
+## Avatar Kyron (`host avatar`, DEM-ZNK-FEA-569)
+
+O avatar escreve `status.json` a cada mudança de estado e a cada 60 s. O daemon lê o arquivo no tick de sinal e avisa uma vez, por mensagem no quadro, quando:
+
+- o avatar está fechado (ou o registro não é atualizado há 3 min) por mais de 10 min;
+- está sem conexão (desconectado, revogado ou sem pareamento), ou pareado sem sincronizar há mais de 10 min;
+- uma versão está pronta para instalar há mais de 24 h.
+
+O caminho vem de `ZENKIT_AVATAR_STATUS_FILE`; sem a variável, no Windows usa `%APPDATA%\Kyron Avatar\status.json`. Em outros sistemas, sem variável, não há checagem. Um intervalo de mais de 3 min entre ticks (computador suspenso ou serviço parado) não gera aviso nos 5 min seguintes. Se o arquivo não existe ou é inválido, nada é avisado.
+
+```bash
+zenkit-bridge host avatar           # Avatar: aberto, conectado, versão 0.4.2
+zenkit-bridge host avatar --json    # {"state":"fechado",...}
+```
+
+O comando sempre sai com código 0. O `doctor` mostra o mesmo estado como aviso, sem reprovar.
+
 ## Probe unificado (`host probe`, DEM-ZNK-FEA-530)
 
 Mede e protege a máquina Windows com um comando. A configuração fica em `~/.config/zenkit/probe.json`
@@ -225,6 +242,8 @@ zenkit-bridge host probe --dry-run                    # mostra o plano no stderr
 ### Alerta de memória (DEM-ZNK-PER-80)
 
 `actions.memoryAlert.mode` (`off` ou `warn`, padrão `warn`) informa, nunca encerra programa. Lê o evento 2004 do Resource-Exhaustion-Detector e o commit privado de cada processo da listagem que a rodada já fez. Alerta quando um processo com pelo menos `minGb` (padrão 4) cresce `growthGb` (padrão 1) em duas rodadas seguidas, ou quando o commit está no nível de `thresholds.commitPct`. Estado em `~/.zenkit/probe/memory-alert.json`; alertas em stdout e `actions.jsonl`. Só no Windows; local (não sobe ao painel).
+
+**Navegadores de teste esquecidos (DEM-ZNK-BUG-633, parte A):** no mesmo modo `warn`, usa a listagem da rodada e avisa quando três ou mais navegadores headless de teste (perfil temporário de Playwright ou Puppeteer) com 20 min ou mais continuam abertos sob um processo pai vivo. Alerta uma vez por grupo, por `pid` e hora de criação do pai, enquanto o grupo existir; o painel recebe uma linha por rodada, sem idade nem GB. Com o commit no nível de `thresholds.commitPct`, escreve no máximo a cada 15 min os 5 maiores grupos de processos (sessão do Claude ou nome da imagem). Nunca encerra nada. Só nomes, pasta do script (duas últimas) e GB. Estado em `~/.zenkit/probe/test-browsers.json`; log em `actions.jsonl`, com `memoryAlert`.
 - **Rotinas (DEM-ZNK-FEA-571):** vigia tarefas agendadas pelo log que elas deixam. Só leitura: nunca roda, corrige ou apaga nada. Configuração local na seção `routines` do `probe.json` (o painel não altera). Cada rotina tem `id`, `label`, `maxAgeHours` e um log, que é `log.file` (um arquivo que cada execução acrescenta) ou `log.dir` com `prefix` e `suffix` (um arquivo por execução; vale o mais recente por data de modificação, sem subpastas). Os textos são comparados como trecho exato, sem expressão regular e sem shell. Só os últimos 64 KiB de cada log são lidos.
   - **Arquivo por execução:** qualquer `failText` no fim do arquivo é falha, mesmo com `okText` também presente.
   - **Arquivo acrescentado:** vale a última linha que contém `okText` ou um `failText`. Na mesma linha, `okText` vence. Por isso `"failText": ["fim, codigo "]` pega qualquer código de saída que não seja o do `okText` (`fim, codigo 0`). `okText` é trecho exato: `fim, codigo 0` também casaria com um código que começasse por `0` seguido de outros dígitos; o script de exemplo nunca grava isso.
@@ -315,6 +334,25 @@ Arquivo ausente ou inválido aprova nada, com a mensagem do motivo. Chave descon
 
 **Limites.** Arquivo acima de 3 MB não é lido, e isso torna a leitura incompleta (o `check` recusa). Tempo máximo de 30 s no `check` e de 60 s na `audit`. Links simbólicos e junções que saem da raiz não são seguidos, e laços não são revisitados. Os indicadores e a data da fonte (campanha LeaderboardCoup, JFrog, 2026-12-21) ficam em `src/skills/indicators.ts`: atualizar é mudança de dado.
 
+## Vistoria antes de instalar pacotes (DEM-ZNK-SEC-123)
+
+Vale só nos despachos de escrita do Claude e do Cursor, em que ninguém está olhando para responder. Antes de um comando de npm, pnpm, yarn, npx, pip ou uv rodar, um gancho confere o pedido no registro público e na base de falhas OSV.
+
+**Negado:** pacote que não existe; nome parecido demais com um conhecido; pacote criado há menos de 30 dias; versão pedida com menos de 7 dias (a mensagem sugere a anterior); dependência do npm com falha conhecida; pedido que não deu para ler ou conferir a tempo. Sem rede, a instalação é negada, não liberada.
+
+**Só registrado:** dependência indireta recente de um pacote antigo.
+
+**Não cobre:** dependências indiretas do pip e despachos pelo OpenCode.
+
+- `ZENKIT_INSTALL_GUARD=warn` avisa em vez de negar; `off` desliga e diz isso na saída de erro; vazio ou `strict` é o normal.
+- Exceções do dono em `~/.zenkit/install-allow.json`. Um arquivo inválido não libera nada:
+
+```json
+[{"name":"meu-pacote","ecosystem":"npm","version":"1.2.3"},{"name":"outro","ecosystem":"PyPI","version":"*"}]
+```
+
+- Cada decisão vira uma linha em `~/.zenkit/install-guard.jsonl`. Escopos que o `.npmrc` manda para outro registro nunca são enviados para consulta, e as linhas de credencial do `.npmrc` não são lidas.
+
 ## Executar script remoto (`remote-run`)
 
 Comando ssh inline digitado no PowerShell quebra com frequência: `$(...)` roda do
@@ -379,6 +417,20 @@ Without either one (or with `Custo máximo: sem teto`), the tick records `TAVOLA
 Custo máximo: US$ 2
 Providers autorizados: anthropic, cursor
 ```
+
+Optional dossier lines (DEM-ZNK-BUG-398) answer the meeting checklist. Each value is a text (capped at 1000
+characters; repeated lines join with `; `) or `não se aplica`, which marks the item not applicable instead of missing:
+
+```text
+Objetivo: decidir a stack do produto
+Restrições: equipe de dois devs
+Critérios de decisão: custo e velocidade
+Alternativas: Next.js; Remix
+Riscos: lock-in
+Prazo: não se aplica
+```
+
+They never change providers, cost, model or participants.
 
 A seat's provider is the prefix of its model (`opencode-go/kimi-k2` → `opencode-go`), else its
 family. Phase 0 seats only authorized providers, and declared `Famílias:` that cannot fill the

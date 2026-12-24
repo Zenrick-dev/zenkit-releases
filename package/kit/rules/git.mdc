@@ -48,4 +48,4 @@ refactor(utils): extract date formatting to shared module
 - Keep PRs focused and reasonably sized
 - Include clear description of changes
 - Reference related issues
-- Ensure CI passes before requesting review
+- Run the local gate (pre-push) and quote its result in the PR; see ZENKIT.mdc section 9.1

@@ -81,6 +81,6 @@ Show current project and agent status.
 
 ## Technical
 
-Status uses these scripts:
-- `python .cursor/scripts/session_manager.py status`
-- `python .cursor/scripts/auto_preview.py status`
+Status uses these steps:
+- `git status` and `git log` for the working tree and recent commits
+- A request to the preview URL, to check that it answers

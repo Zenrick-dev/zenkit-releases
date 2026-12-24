@@ -2,7 +2,7 @@
 /**
  * zenkit — um comando. Sem caminho absoluto, sem saber qual script chamar.
  *
- *   npx /caminho/para/zenkit              # init Kit Lite no cwd
+ *   npx @zenrick/zenkit                   # init Kit Lite no cwd
  *   zenkit init --into . --bundle kit-engenharia
  *   zenkit init --plugin                  # Cursor local + Claude plugin-dir
  *   zenkit doctor

@@ -1,6 +1,6 @@
 {
   "name": "@zenrick/zenkit",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "license": "Apache-2.0",
   "description": "Agentes, skills e regras para assistentes de IA (Cursor, Claude Code, Codex, Gemini CLI), com camadas privadas por pessoa. npx @zenrick/zenkit init",
   "author": "Zenrick",
@@ -62,7 +62,7 @@
     "validate:skills:self-test": "scripts/validate-skills.self-test.sh",
     "validate:bundles": "node scripts/validate-bundles.mjs",
     "validate:bundles:self-test": "scripts/validate-bundles.self-test.sh",
-    "validate": "npm run check:deps && npm run test:scripts && npm run validate:skills && npm run validate:bundles && npm run content-gate && npm run generate && npm run generate:plugins && npm run doctor",
+    "validate": "npm run check:deps && npm run test:scripts && npm run validate:skills && npm run validate:paths && npm run validate:bundles && npm run content-gate && npm run generate && npm run generate:plugins && npm run doctor",
     "check:deps": "node scripts/check-deps.mjs .",
     "check:models": "node scripts/check-models.mjs .",
     "hooks:install": "git config core.hooksPath .githooks",
@@ -70,7 +70,8 @@
     "plugin-bridge:install": "node scripts/plugin-bridge-sync.mjs --install",
     "test:package": "node --test scripts/packaged-kit.test.mjs",
     "test:all": "bash scripts/quality.sh",
-    "test:scripts": "node --test scripts/batch-scoreboard.test.mjs scripts/mandate-lint.test.mjs scripts/check-deps-models.test.mjs scripts/social-pacer.test.mjs scripts/discriminar-turno.test.mjs scripts/generate.test.mjs scripts/ruleset-core.test.mjs scripts/layers.test.mjs scripts/layer-remote.test.mjs scripts/continuidade-mandato.test.mjs scripts/avaliar-vigilancia-mandato.test.mjs scripts/cli-entry.test.mjs scripts/night-mode.test.mjs scripts/plugin-bridge-sync.test.mjs scripts/doctor-hooks.test.mjs scripts/home-install.test.mjs scripts/init-backup.test.mjs scripts/opencode-lean.test.mjs scripts/mcp-reaper/plan.test.mjs scripts/window-guard/cli.test.mjs scripts/rule-contract-pre-push.test.mjs scripts/rule-contract-report.test.mjs scripts/package-content.test.mjs"
+    "test:scripts": "node --test scripts/batch-scoreboard.test.mjs scripts/mandate-lint.test.mjs scripts/check-deps-models.test.mjs scripts/social-pacer.test.mjs scripts/discriminar-turno.test.mjs scripts/generate.test.mjs scripts/validate-paths.test.mjs scripts/ruleset-core.test.mjs scripts/layers.test.mjs scripts/layer-remote.test.mjs scripts/continuidade-mandato.test.mjs scripts/avaliar-vigilancia-mandato.test.mjs scripts/cli-entry.test.mjs scripts/night-mode.test.mjs scripts/plugin-bridge-sync.test.mjs scripts/doctor-hooks.test.mjs scripts/home-install.test.mjs scripts/init-backup.test.mjs scripts/opencode-lean.test.mjs scripts/mcp-reaper/plan.test.mjs scripts/window-guard/cli.test.mjs scripts/rule-contract-pre-push.test.mjs scripts/rule-contract-report.test.mjs scripts/package-content.test.mjs",
+    "validate:paths": "node scripts/validate-paths.mjs"
   },
   "workspaces": [
     "packages/*"

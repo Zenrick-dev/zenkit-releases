@@ -32,8 +32,8 @@ This command starts a new application creation process.
      - `frontend-specialist` → UI
 
 4. **Preview**
-   - Start with `auto_preview.py` when complete
-   - Present URL to user
+   - When complete, start the project's own dev command (from `package.json` scripts)
+   - Give the user the URL it prints (for example `http://localhost:3000`)
 
 ---
 

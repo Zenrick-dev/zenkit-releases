@@ -13,9 +13,12 @@ aplica esta política automaticamente.
 
 | Tier | Quando |
 | --- | --- |
-| **haiku** | respostas diretas, perguntas factuais, classificação trivial |
-| **sonnet** | planejamento, implementação, refatoração, debug estruturado |
+| **haiku** | respostas diretas, perguntas factuais, classificação trivial, execução de plano escrito (executor) |
+| **sonnet** | planejamento, debug estruturado, implementação sem plano escrito |
 | **opus** | estratégia/orquestração, roadmap, decisões arquiteturais multi-domínio |
+
+Este arquivo é a única tabela de modelos do kit. Os outros arquivos apontam para cá e não
+repetem os tiers.
 
 Regra: o Router parte do piso da ação e sobe **no máximo um tier** quando detecta sinais de
 complexidade (architect/migrate/multi-agent/roadmap). Nunca desce silenciosamente.

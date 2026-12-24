@@ -5,20 +5,20 @@ paga o Cursor, o Claude, o Codex ou o Gemini.
 
 Página: [https://zenrick.dev/zenkit](https://zenrick.dev/zenkit).
 
-Precisa: **Node 18+**. E o kit no disco (clone ou zip que você recebeu).
+Precisa: **Node 18+**. Só isso.
 
 ```bash
 # no diretório do SEU projeto
-npx /caminho/para/zenkit init
+npx @zenrick/zenkit init
 ```
 
 Para instalar o kit **na sua home** (Cursor/Claude/Codex/Gemini globais, sem
 copiar no git de um repo):
 
 ```bash
-npx /caminho/para/zenkit install --home
-npx /caminho/para/zenkit install --home --bundle kit-lite
-npx /caminho/para/zenkit install --home --layer /caminho/para/sua-camada
+npx @zenrick/zenkit install --home
+npx @zenrick/zenkit install --home --bundle kit-lite
+npx @zenrick/zenkit install --home --layer /caminho/para/sua-camada
 ```
 
 Isso grava `~/.cursor`, `~/.claude`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`
@@ -33,7 +33,7 @@ Para atualizar a home com a versão do pacote que você está rodando agora
 (mesmas regras de `ZENKIT_RULESET_SOURCE` do gerador):
 
 ```bash
-npx /caminho/para/zenkit update
+npx @zenrick/zenkit update
 ```
 
 Se o ruleset global já estiver instalado e `ZENKIT_RULESET_SOURCE` apontar para
@@ -43,8 +43,8 @@ passe `zenkit generate --drop-ruleset` num alvo de projeto.
 Para desfazer a instalação na home:
 
 ```bash
-npx /caminho/para/zenkit uninstall --home --dry-run
-npx /caminho/para/zenkit uninstall --home
+npx @zenrick/zenkit uninstall --home --dry-run
+npx @zenrick/zenkit uninstall --home
 ```
 
 `uninstall --home` usa o registro de `~/.zenkit/home-install.json`, somado ao
@@ -90,8 +90,8 @@ O default do **init no projeto** é o **Kit Lite** (conversa + preço; sem fisca
 Outros recortes:
 
 ```bash
-npx /caminho/para/zenkit init --bundle kit-engenharia
-npx /caminho/para/zenkit init --layer archive:<url-do-recorte>#sha256=<hash>   # recorte pago
+npx @zenrick/zenkit init --bundle kit-engenharia
+npx @zenrick/zenkit init --layer archive:<url-do-recorte>#sha256=<hash>   # recorte pago
 ```
 
 Os recortes de negócio pagos (clínica, loja, prestador, dono) não vêm no pacote público: cada um é uma camada privada `archive`, entregue ao comprador como `--layer archive:<url>#sha256=<hash>`.
@@ -144,7 +144,7 @@ Não copiamos `.gemini/skills`, `.github/skills`, `.opencode/skills` nem
 Se você quer o kit no painel de plugins, não copiado no git do projeto:
 
 ```bash
-npx /caminho/para/zenkit init --plugin --bundle kit-lite
+npx @zenrick/zenkit init --plugin --bundle kit-lite
 ```
 
 Cursor: recarregue a janela. Claude: o comando imprime o `--plugin-dir`.
@@ -154,18 +154,18 @@ Não use cópia e plugin no mesmo recorte — a skill entra duas vezes.
 Com o clone à mão, gerar os pacotes e adicionar o catálogo local:
 
 ```bash
-npx /caminho/para/zenkit generate --plugins
+node scripts/cli.mjs generate --plugins
 # Claude Code, no clone:
 #   claude plugin marketplace add .
 #   claude plugin install zenkit-lite@zenkit
 ```
 
-Listar recortes: `npx /caminho/para/zenkit bundles`.
+Listar recortes: `npx @zenrick/zenkit bundles`.
 
-Conferir se o kit que você baixou está íntegro (rode no repositório do kit):
+Conferir se o kit que você baixou está íntegro:
 
 ```bash
-npx /caminho/para/zenkit doctor
+npx @zenrick/zenkit doctor
 ```
 
 O comando antigo `node scripts/install.mjs --into .` continua funcionando.

@@ -43,7 +43,7 @@ Antes de agir, classifique o pedido e use o menor modelo que resolve:
 | --- | --- | --- | --- |
 | **answer** | pergunta direta ("o que é", "como") | rápido | resposta em texto |
 | **plan** | design/arquitetura ainda sem execução | intermediário (o mais forte se complexo) | plano, sem código |
-| **execute** | implementar, refatorar, ler/investigar em massa | intermediário | código verificado (§9) |
+| **execute** | implementar, refatorar, ler/investigar em massa | rápido, com plano escrito (executor, §2a) | código verificado (§9) |
 
 O modelo mais forte planeja e revisa. Trabalho repetitivo ou em volume vai para o modelo mais
 barato que o faça bem.

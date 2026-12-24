@@ -304,22 +304,7 @@ Before assigning agents, determine project type:
 
 > 💡 **Script paths are relative to `.cursor/` directory**
 
-#### 1. Run All Verifications (RECOMMENDED)
-
-```bash
-# SINGLE COMMAND - Runs all checks in priority order:
-python .cursor/scripts/verify_all.py . --url http://localhost:3000
-
-# Priority Order:
-# P0: Security Scan (vulnerabilities, secrets)
-# P1: Color Contrast (WCAG AA accessibility)
-# P1.5: UX Audit (Psychology laws, Fitts, Hick, Trust)
-# P2: Touch Target (mobile accessibility)
-# P3: Lighthouse Audit (performance, SEO)
-# P4: Playwright Tests (E2E)
-```
-
-#### 2. Or Run Individually
+#### 1. Run Each Verification
 
 ```bash
 # P0: Lint & Type Check
@@ -338,14 +323,14 @@ python .cursor/skills/performance-profiling/scripts/lighthouse_audit.py http://l
 python .cursor/skills/webapp-testing/scripts/playwright_runner.py http://localhost:3000 --screenshot
 ```
 
-#### 3. Build Verification
+#### 2. Build Verification
 ```bash
 # For Node.js projects:
 npm run build
 # → IF warnings/errors: Fix before continuing
 ```
 
-#### 4. Runtime Verification
+#### 3. Runtime Verification
 ```bash
 # Start dev server and test:
 npm run dev

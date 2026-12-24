@@ -15,7 +15,7 @@ This command adds features or makes updates to existing application.
 ### Steps:
 
 1. **Understand Current State**
-   - Load project state with `python .cursor/scripts/session_manager.py info`
+   - Read the README, the package manifest (`package.json` or equivalent) and `git log`
    - Understand existing features, tech stack
 
 2. **Plan Changes**

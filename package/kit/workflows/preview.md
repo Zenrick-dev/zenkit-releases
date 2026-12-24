@@ -71,11 +71,8 @@ Which one? (default: 1)
 
 ## Technical
 
-Auto preview uses `auto_preview.py` script:
-
-```bash
-python .cursor/scripts/auto_preview.py start [port]
-python .cursor/scripts/auto_preview.py stop
-python .cursor/scripts/auto_preview.py status
-```
+- Start: run the project's own dev command (from `package.json` scripts). Check that the
+  port is free before starting; if it is taken, pick another one.
+- Stop: end only the process this preview started. Do not kill other processes.
+- Status: check whether the URL answers.
 
