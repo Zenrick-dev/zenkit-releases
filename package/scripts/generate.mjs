@@ -518,9 +518,22 @@ export function unlinkAbsentSkills(text, installed) {
   return text.replace(/@\[skills\/([a-z0-9-]+)\]/g, (ref, name) => (installed.has(name) ? ref : name));
 }
 
+const MASTER_FULL = path.join(KIT, "rules", "ZENKIT.mdc");
+const MASTER_PUBLIC = path.join(KIT, "masters", "publico.mdc");
+
+/**
+ * Which master rule an install gets. A storefront kit (kind: storefront) with no
+ * layers, no modules and no ruleset gets the short public text; every other
+ * install keeps the full kit/rules/ZENKIT.mdc.
+ */
+export function masterFile({ bundleMeta = null, loadedLayers = [], rulesetAppend = "" } = {}) {
+  const storefront = bundleMeta?.kind === "storefront";
+  return storefront && loadedLayers.length === 0 && !rulesetAppend ? MASTER_PUBLIC : MASTER_FULL;
+}
+
 /** Cursor reads ZENKIT.mdc itself: write it with the slots filled, never with the markers. */
-async function writeCursorMasterRule(rulesDir, layers = [], installed = null, backupStamp = null) {
-  const master = await fs.readFile(path.join(KIT, "rules", "ZENKIT.mdc"), "utf8");
+async function writeCursorMasterRule(rulesDir, layers = [], installed = null, backupStamp = null, masterPath = MASTER_FULL) {
+  const master = await fs.readFile(masterPath, "utf8");
   // Layer sections arrive with their own line endings; keep the file in the kit's one.
   const rendered = unlinkAbsentSkills(applySlots(master.replace(/\r\n/g, "\n"), layers), installed);
   const eol = master.includes("\r\n") ? "\r\n" : "\n";
@@ -564,10 +577,10 @@ async function writeClaudeMd(
   installed = null,
   rulesetAppend = "",
   backupStamp = null,
+  masterPath = MASTER_FULL,
 ) {
   const atHome = samePath(target, homeDir);
   if (atHome) await dropHomeRootAgents(target);
-  const masterPath = path.join(KIT, "rules", "ZENKIT.mdc");
   const master = await fs.readFile(masterPath, "utf8");
   let body = unlinkAbsentSkills(applySlots(splitFrontmatter(master).body, layers), installed);
   body = shrinkMapaDeployForRuleset(body, rulesetAppend);
@@ -754,6 +767,7 @@ export async function generateKit({
       .map((f) => [f.slice(0, -".mdc".length), path.join(KIT, "rules", f)]),
   );
   const ruleSources = mergeSources(coreRules, loadedLayers, "rules");
+  const masterPath = masterFile({ bundleMeta, loadedLayers, rulesetAppend });
 
   // Sweep rename-fallback detritus from previous runs (best effort).
   try {
@@ -826,7 +840,7 @@ export async function generateKit({
     }
   }
   const installed = new Set(skillSources.keys());
-  await writeCursorMasterRule(path.join(target, ".cursor", "rules"), loadedLayers, installed, backupStamp);
+  await writeCursorMasterRule(path.join(target, ".cursor", "rules"), loadedLayers, installed, backupStamp, masterPath);
   const adaptedOpts = { backupStamp, preserve: skillPreserveAdapted };
   await copySelectedSkillDirs(path.join(target, ".cursor", "skills"), skillSources, {
     backupStamp,
@@ -837,7 +851,7 @@ export async function generateKit({
   await emitAgentsSkills(target, skillSources, adaptedOpts);
   await copySelectedAgents(path.join(target, ".claude", "agents"), agentSources, backupStamp);
   await copyTree(path.join(KIT, "commands"), path.join(target, ".claude", "commands"), backupStamp);
-  await writeClaudeMd(target, homeDir, loadedLayers, installed, rulesetAppend, backupStamp);
+  await writeClaudeMd(target, homeDir, loadedLayers, installed, rulesetAppend, backupStamp, masterPath);
 
   const count = async (p) =>
     (await fs.readdir(p).catch(() => [])).filter((n) => n !== OWNED_MANIFEST).length;

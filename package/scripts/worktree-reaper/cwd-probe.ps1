@@ -1,6 +1,8 @@
 # Prints one current working directory per line for 64-bit processes (ASCII, PS 5.1 + pwsh).
 # Exit 1 if this process cwd cannot be read. -ValidatePid prints one cwd for that PID only.
-param([int]$ValidatePid = 0)
+# -ValidatePid with -WaitForCwd polls here until that PID has a readable cwd (exit 0) or -TimeoutS passes (exit 1).
+# -WaitForExit polls until that PID has no readable cwd (exit 0) or the timeout passes (exit 1).
+param([int]$ValidatePid = 0, [switch]$WaitForCwd, [switch]$WaitForExit, [int]$TimeoutS = 45)
 $ErrorActionPreference = 'SilentlyContinue'
 Set-StrictMode -Version Latest
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -110,6 +112,16 @@ if (-not ('CwdProbe' -as [type])) {
 }
 
 if ($ValidatePid -ne 0) {
+    if ($WaitForCwd -or $WaitForExit) {
+        $deadline = (Get-Date).AddSeconds($TimeoutS)
+        while ($true) {
+            $one = [CwdProbe]::TryGetCwd($ValidatePid)
+            if ($WaitForCwd -and $one) { Write-Output $one; exit 0 }
+            if ($WaitForExit -and -not $one) { exit 0 }
+            if ((Get-Date) -ge $deadline) { exit 1 }
+            Start-Sleep -Milliseconds 250
+        }
+    }
     $one = [CwdProbe]::TryGetCwd($ValidatePid)
     if ($one) { Write-Output $one; exit 0 }
     exit 1

@@ -287,56 +287,49 @@ normalize_cwd_list() {
 }
 
 CWD_PROBE_LOADED=0
-# In apply mode a forced refresh rescans when the snapshot is older than CWD_FRESH_MAX_AGE_S, so a
-# process that starts in a folder after the last scan is seen before the next delete (DEM-ZNK-PER-84).
-# Several deletes within the window share one scan. Dry runs never rescan per folder.
-CWD_FRESH_MAX_AGE_S=${CWD_FRESH_MAX_AGE_S:-20}
-CWD_SNAPSHOT_TS=0
-
+# Apply-mode deletes call refresh_cwd_probe force (delete_gate): every such call scans again, so a
+# delete never uses a cached answer (DEM-ZNK-PER-84 rule). Other calls reuse the scan of the run.
 refresh_cwd_probe() {
-  local force="${1:-}" now
-  now=${EPOCHSECONDS:-$(date +%s)}
+  local force="${1:-}"
   if (( CWD_PROBE_LOADED == 1 )); then
     [[ "$force" == force && "$APPLY" == 1 ]] || return 0
-    (( now - CWD_SNAPSHOT_TS < CWD_FRESH_MAX_AGE_S )) && return 0
   fi
   CWD_PROBE_FAILED=0
   CWD_RAW=(); CWD_NORM=()
   local t0=${EPOCHREALTIME//[^0-9]/}
-  CWD_SNAPSHOT_TS=$now   # time the scan starts
   load_cwd_list
   normalize_cwd_list
   CWD_MS=$(( CWD_MS + (${EPOCHREALTIME//[^0-9]/} - t0) / 1000 ))
   CWD_CALLS=$(( CWD_CALLS + 1 ))
   # A failed or empty scan blocks; the old snapshot is never kept as a fallback.
-  if [[ ${#CWD_NORM[@]} -eq 0 ]]; then CWD_PROBE_FAILED=1; CWD_SNAPSHOT_TS=0; fi
+  if [[ ${#CWD_NORM[@]} -eq 0 ]]; then CWD_PROBE_FAILED=1; fi
   CWD_PROBE_LOADED=1
+  # Test seam: records each real probe run, so the tests can show when the probe is not needed.
+  [[ -n "${REAPER_CWD_PROBE_MARK:-}" ]] && echo probe >> "$REAPER_CWD_PROBE_MARK"
+  return 0
 }
 
-# Last check right before a delete: 0 only when a fresh (or still young) scan succeeded and nothing
-# runs in the path. Called after the slow steps (chmod, du, archive), immediately before rm or prune.
+# Last check right before a delete: a fresh process scan every time (never a cached answer). 0 only when the
+# scan succeeded and nothing runs in the path. Called after the slow steps (chmod, du, archive), right before rm.
 delete_gate() {
   refresh_cwd_probe force
   (( CWD_PROBE_FAILED == 0 )) && ! cwd_blocks "$1"
 }
 
-# return 0 when removal must be blocked (cwd in use or probe failed)
+# return 0 when removal must be blocked (cwd in use, probe failed or probe empty). The probe runs here,
+# on the first removal decision that needs it: a run that never reaches a removal never starts it.
 cwd_blocks() {
+  refresh_cwd_probe
   [[ $CWD_PROBE_FAILED -eq 1 ]] && return 0
   local candidate="$1" c norm
   norm=$(normalize_path_for_cwd "$1")
   [[ -z "$norm" ]] && return 0
-  [[ ${#CWD_NORM[@]} -eq 0 ]] && return 1
+  [[ ${#CWD_NORM[@]} -eq 0 ]] && return 0
   for c in "${CWD_NORM[@]}"; do
     [[ "$c" == "$norm" || "$c" == "${norm}/"* ]] && return 0
   done
   return 1
 }
-
-refresh_cwd_probe
-# The startup scan is never the basis of a delete in apply mode: the first delete scans after its slow
-# steps (du, archive, chmod), as before, and later deletes in the window share that scan.
-(( APPLY == 1 )) && CWD_SNAPSHOT_TS=0
 
 declare -A SEEN_PATH=()
 
@@ -599,6 +592,41 @@ git_fail_or_timeout_keep() {
   else verdict_keep "$wt" "git falhou" "$idle" 0 0; fi
 }
 
+# The process scans run after the last dirty check, so the git state is read again right before the last
+# delete gate. Prints clean, or the reason the folder must stay: dirty, unpushed, fail or timeout.
+final_git_recheck() {
+  local wt="$1" kind="$2" gs uc
+  gs=$(git_tree_state "$wt")
+  [[ "$gs" == clean ]] || { echo "$gs"; return; }
+  if [[ "$kind" == linked ]]; then uc=$(unpushed_count_worktree "$wt"); else uc=$(unpushed_count_clone "$wt"); fi
+  case "$uc" in
+    fail|timeout) echo "$uc" ;;
+    0) echo clean ;;
+    *) echo unpushed ;;
+  esac
+}
+
+# Keeps the folder when final_git_recheck found work that appeared after the last check.
+# Prints the first file of the copy (tracked or not ignored) saved after the reference file; fails when none is.
+# A missing reference counts as older than every file: the copy is kept.
+files_newer_than() {
+  local wt="$1" ref="$2" f
+  while IFS= read -r -d '' f; do
+    if [[ -e "$wt/$f" && ( "$wt/$f" -nt "$ref" || ! -e "$ref" ) ]]; then printf '%s\n' "$f"; return 0; fi
+  done < <(git -C "$wt" ls-files --cached --others --exclude-standard -z)
+  return 1
+}
+
+final_git_keep() {
+  local wt="$1" state="$2" idle="$3" dirty="$4" unpushed="$5"
+  unbump_candidate
+  case "$state" in
+    fail|timeout) git_fail_or_timeout_keep "$wt" "$state" "$idle" ;;
+    dirty) verdict_keep "$wt" "suja antes de remover" "$idle" "$dirty" "$unpushed" ;;
+    *) verdict_keep "$wt" "unpushed antes de remover" "$idle" "$dirty" "$unpushed" ;;
+  esac
+}
+
 cwd_block_verdict() {
   local wt="$1" idle="$2" dirty="$3" unpushed="$4"
   if [[ $CWD_PROBE_FAILED -eq 1 ]]; then verdict_keep "$wt" "sonda de processos falhou" "$idle" "$dirty" "$unpushed"
@@ -642,6 +670,7 @@ maybe_archive_linked() {
     return 0
   fi
   archived=$((archived+1))
+  ARCHIVE_REF="$ARCHIVE/$DAY/$slug/HEAD"
   remove_linked "$wt" "$gd" "$idle" "$dirty" "$unpushed" archive "$sz" "$sztag"
   return 0
 }
@@ -808,6 +837,21 @@ remove_linked() {
   local h=$(( idle / 3600 ))
   local szdisp; szdisp=$(format_folder_size "$size" "$sztag")
   if ! delete_gate "$wt"; then unbump_candidate; cwd_block_verdict "$wt" "$idle" "$dirty" "$unpushed"; return; fi
+  # Both checks run before strip_symlinks: a tracked symlink is still in the tree when git is read, and the
+  # links of a kept folder are not touched.
+  # An archive removal already saved the work (dirty or unpushed is its reason to run), so only a clean removal
+  # is rechecked: its clean verdict is what the process scans could have changed.
+  if [[ "$action" == remove ]]; then
+    local fg; fg=$(final_git_recheck "$wt" linked)
+    if [[ "$fg" != clean ]]; then final_git_keep "$wt" "$fg" "$idle" "$dirty" "$unpushed"; return; fi
+  fi
+  # A file saved after the archive was made is not in it: the folder stays, and the archive count goes back.
+  local newer=""
+  if [[ "$action" == archive ]] && newer=$(files_newer_than "$wt" "$ARCHIVE_REF"); then
+    archived=$((archived-1)); unbump_candidate
+    verdict_keep "$wt" "gravado depois do arquivamento: $newer" "$idle" "$dirty" "$unpushed"
+    return
+  fi
   strip_symlinks "$wt" || { unbump_candidate; echo_line "FAIL-remove $wt"; failed=$((failed+1)); return; }
   local common; common=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
   chmod -R u+w "$wt" "$gd" 2>/dev/null
@@ -831,6 +875,9 @@ remove_clone() {
   local h=$(( idle / 3600 ))
   local szdisp; szdisp=$(format_folder_size "$size" "$sztag")
   if ! delete_gate "$wt"; then unbump_candidate; cwd_block_verdict "$wt" "$idle" 0 0; return; fi
+  # The recheck runs before strip_symlinks, so a tracked symlink is still in the tree when git reads it.
+  local fg; fg=$(final_git_recheck "$wt" clone)
+  if [[ "$fg" != clean ]]; then final_git_keep "$wt" "$fg" "$idle" 0 0; return; fi
   strip_symlinks "$wt" || { unbump_candidate; echo_line "FAIL-remove $wt"; failed=$((failed+1)); return; }
   chmod -R u+w "$wt" 2>/dev/null
   if ! delete_gate "$wt"; then unbump_candidate; cwd_block_verdict "$wt" "$idle" 0 0; return; fi

@@ -22,6 +22,26 @@ function tokenize(commandLine) {
   return tokens.map((t) => t.replace(/(?<!\\)"/g, ''));
 }
 
+// Flags whose value comes as the next word: `npx --cache C:\x pkg` names pkg, not C:\x.
+const RUNNER_VALUE_FLAGS = /^(-w|--workspace|--cache|--prefix)$/;
+const WINDOWS = process.platform === 'win32';
+// `@1.2.3` (or `@1.2.3-beta`) at the end of a package name or path segment.
+const PACKAGE_VERSION = /@\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?(?=\/|$)/g;
+
+/** Arguments after `npm exec` / `npm x` (flags such as -w may come first), or null. */
+function skipNpmExec(args) {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (RUNNER_VALUE_FLAGS.test(a)) {
+      i++;
+      continue;
+    }
+    if (a.startsWith('-')) continue;
+    return /^(exec|x)$/.test(a) ? args.slice(i + 1) : null;
+  }
+  return null;
+}
+
 /** Script (or package) a runtime was asked to run, plus the arguments after it. */
 function scriptTarget(args, packageRunner) {
   for (let i = 0; i < args.length; i++) {
@@ -29,15 +49,56 @@ function scriptTarget(args, packageRunner) {
     // For npx and "npm exec", -p names a package to install, not code to print.
     if (packageRunner && /^(-p|--package)$/.test(a)) i++;
     else if (INLINE_CODE_FLAGS.test(a) || (packageRunner && a === '--call')) return null;
-    else if (NODE_VALUE_FLAGS.test(a)) i++;
+    else if (NODE_VALUE_FLAGS.test(a) || RUNNER_VALUE_FLAGS.test(a)) i++;
     else if (a.startsWith('-') || a === 'run') continue;
     else if (PACKAGE_RUNNERS.test(baseName(a))) packageRunner = true;
-    else if (/^npm(-cli\.js)?$/.test(baseName(a)) && /^(exec|x)$/.test(args[i + 1] ?? '')) {
-      packageRunner = true;
-      i++;
+    else if (/^npm(-cli\.js)?$/.test(baseName(a))) {
+      const rest = skipNpmExec(args.slice(i + 1));
+      if (rest) return scriptTarget(rest, true);
+      return { script: a, rest: args.slice(i + 1) };
     } else return { script: a, rest: args.slice(i + 1) };
   }
   return null;
+}
+
+/** Identity used to tell duplicates apart: same path or package, whatever its spelling or version. */
+function scriptIdentity(script) {
+  const id = String(script ?? '').replace(/\\/g, '/').replace(PACKAGE_VERSION, '');
+  return WINDOWS ? id.toLowerCase() : id;
+}
+
+function serverOf(script, rest) {
+  if (/nexus-mcp-proxy/i.test(script)) return 'nexus-mcp-proxy';
+  if (/zenkit-bridge/i.test(script)) {
+    // Only the bridge entry started as MCP is a server; its other scripts (the Probe's cleanup, board commands) are not.
+    return BRIDGE_ENTRY.test(script) && rest.includes('--mcp') ? 'zenkit-bridge' : null;
+  }
+  if (/obsidian-mcp-server/i.test(script)) return 'obsidian';
+  if (/desktop-commander|mcp-server|obsidian-mcp/i.test(script)) return 'other-mcp';
+  if (/^mcp_server\w*$/i.test(script)) return 'other-mcp'; // a Python module name, not a file path
+  return null;
+}
+
+/** Server kind plus the script identity; null when the command line is not an MCP server. */
+function describeMcpServer(commandLine, name) {
+  const cmd = String(commandLine ?? '');
+  const [first, ...args] = tokenize(cmd);
+  if (!first) return null;
+  const exe = baseName(name || first);
+
+  if (exe === 'cmd') {
+    const inner = /\s\/c\s+(.*)$/is.exec(cmd)?.[1].trim();
+    return inner ? describeMcpServer(inner.replace(/^"(.*)"$/s, '$1')) : null;
+  }
+
+  const npmArgs = /^npm(-cli\.js)?$/.test(exe) ? skipNpmExec(args) : null;
+  let target;
+  if (SCRIPT_RUNNERS.test(exe)) target = scriptTarget(args, PACKAGE_RUNNERS.test(exe));
+  else if (npmArgs) target = scriptTarget(npmArgs, true);
+  else target = { script: exe, rest: args };
+  if (!target) return null;
+  const server = serverOf(target.script, target.rest);
+  return server ? { server, script: scriptIdentity(target.script) } : null;
 }
 
 /**
@@ -49,30 +110,7 @@ function scriptTarget(args, packageRunner) {
  * @returns {'nexus-mcp-proxy'|'zenkit-bridge'|'obsidian'|'other-mcp'|null}
  */
 export function classifyMcpServer(commandLine, name) {
-  const cmd = String(commandLine ?? '');
-  const [first, ...args] = tokenize(cmd);
-  if (!first) return null;
-  const exe = baseName(name || first);
-
-  if (exe === 'cmd') {
-    const inner = /\s\/c\s+(.*)$/is.exec(cmd)?.[1].trim();
-    return inner ? classifyMcpServer(inner.replace(/^"(.*)"$/s, '$1')) : null;
-  }
-
-  const target = SCRIPT_RUNNERS.test(exe)
-    ? scriptTarget(args, PACKAGE_RUNNERS.test(exe))
-    : { script: exe, rest: args };
-  if (!target) return null;
-  const { script, rest } = target;
-  if (/nexus-mcp-proxy/i.test(script)) return 'nexus-mcp-proxy';
-  if (/zenkit-bridge/i.test(script)) {
-    // Only the bridge entry started as MCP is a server; its other scripts (the Probe's cleanup, board commands) are not.
-    return BRIDGE_ENTRY.test(script) && rest.includes('--mcp') ? 'zenkit-bridge' : null;
-  }
-  if (/obsidian-mcp-server/i.test(script)) return 'obsidian';
-  if (/desktop-commander|mcp-server|obsidian-mcp/i.test(script)) return 'other-mcp';
-  if (/^mcp_server\w*$/i.test(script)) return 'other-mcp'; // a Python module name, not a file path
-  return null;
+  return describeMcpServer(commandLine, name)?.server ?? null;
 }
 
 /**
@@ -112,15 +150,18 @@ export function planReap(processes, options = {}) {
   const kept = [];
   const orphans = [];
 
+  const described = new Map();
   const candidates = processes.filter((p) => {
     if (p.pid === reaperPid) return false;
     if (protect.has(p.pid)) return false;
-    return classifyMcpServer(p.commandLine, p.name) != null;
+    const info = describeMcpServer(p.commandLine, p.name);
+    if (info) described.set(p, info);
+    return info != null;
   });
 
   const byServer = {};
   for (const c of candidates) {
-    const server = classifyMcpServer(c.commandLine, c.name);
+    const { server } = described.get(c);
     byServer[server] = (byServer[server] ?? 0) + 1;
   }
 
@@ -128,7 +169,7 @@ export function planReap(processes, options = {}) {
 
   for (const proc of candidates) {
     const ageMs = now - proc.createdAtMs;
-    const server = classifyMcpServer(proc.commandLine, proc.name);
+    const { server, script } = described.get(proc);
     const parentAlive = byPid.has(proc.ppid);
 
     if (!parentAlive && ageMs >= ORPHAN_MIN_MS && ageMs >= spawnGraceMs) {
@@ -144,12 +185,16 @@ export function planReap(processes, options = {}) {
 
     if (!parentAlive) continue;
 
-    const groupKey = `${server}\0${proc.ppid}`;
+    // Duplicates are the same server, under the same parent, running the same script or package.
+    const groupKey = `${server}\0${proc.ppid}\0${script}`;
     if (seenDupKeys.has(groupKey)) continue;
     seenDupKeys.add(groupKey);
 
     const siblings = candidates
-      .filter((p) => classifyMcpServer(p.commandLine, p.name) === server && p.ppid === proc.ppid)
+      .filter((p) => {
+        const info = described.get(p);
+        return info.server === server && info.script === script && p.ppid === proc.ppid;
+      })
       .sort((a, b) => b.createdAtMs - a.createdAtMs || a.pid - b.pid);
 
     const toKeep = siblings.slice(0, keep);

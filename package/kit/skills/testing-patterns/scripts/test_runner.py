@@ -42,13 +42,41 @@ PYTEST_SUMMARY = re.compile(
 )
 
 
+# mocha "  3 passing (12ms)", "  1 failing".
+MOCHA_COUNT = re.compile(r'^\s*(\d+) (passing|failing)\b', re.MULTILINE)
+# unittest "Ran 5 tests in 0.001s", then "OK", "OK (skipped=2)" or "FAILED (failures=1, errors=1)".
+UNITTEST_RAN = re.compile(r'^Ran (\d+) tests? in [\d.]+s[ \t]*$', re.MULTILINE)
+UNITTEST_END = re.compile(r'^(?:OK|FAILED|NO TESTS RAN)(?: \(([^)]*)\))?[ \t]*$', re.MULTILINE)
+# Playwright "  3 passed (2s)", "  2 skipped" (no duration on skip-only lines).
+PLAYWRIGHT_SUMMARY = re.compile(
+    r'^\s*(\d+ (?:passed|failed|skipped|flaky)\b(?: \([^)]*\))?)[ \t]*$',
+    re.MULTILINE,
+)
+
+
+def unittest_counts(output: str):
+    """Return [(word, n)] from a unittest summary, or None when there is no complete one."""
+    ran = UNITTEST_RAN.search(output)
+    end = UNITTEST_END.search(output)
+    if ran is None or end is None:
+        return None
+    details = dict((key.strip(), int(n)) for key, n in re.findall(r'([a-z ]+?)=(\d+)', end.group(1) or ''))
+    failed = details.get('failures', 0) + details.get('errors', 0)
+    passed = max(int(ran.group(1)) - failed - details.get('skipped', 0), 0)
+    return [('passed', passed), ('failed', failed)]
+
+
 def count_tests(output: str):
     """Return (passed, failed) read from the runner summaries, or None if there is none."""
     output = ANSI_CODES.sub('', output)
     node = NODE_COUNT.findall(output)
-    lines = JS_SUMMARY.findall(output) + PYTEST_SUMMARY.findall(output)
-    if node or lines:
-        counts = node + [(word, n) for line in lines for n, word in re.findall(r'(\d+) (passed|failed)\b', line)]
+    mocha = [(word, n) for n, word in MOCHA_COUNT.findall(output)]
+    unit = unittest_counts(output)
+    lines = JS_SUMMARY.findall(output) + PYTEST_SUMMARY.findall(output) + PLAYWRIGHT_SUMMARY.findall(output)
+    if node or mocha or unit is not None or lines:
+        counts = node + mocha + (unit or []) + [
+            (word, n) for line in lines for n, word in re.findall(r'(\d+) (passed|failed)\b', line)
+        ]
     else:
         # Unknown runner: take whatever counts it prints.
         found = {word: re.search(rf'(\d+)\s+{word}\b', output, re.IGNORECASE) for word in ("passed", "failed")}

@@ -10,7 +10,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { generateKit, emitPluginPackage } from "./generate.mjs";
+import { generateKit, emitPluginPackage, masterFile } from "./generate.mjs";
 import { loadBundleFiles, resolveBundle } from "./bundle.mjs";
 import { applySlots } from "./layers.mjs";
 import { levelTwoHeadings, missingHeadings } from "./ruleset-core.mjs";
@@ -268,6 +268,29 @@ async function kitRuleSources() {
   return sources;
 }
 
+/**
+ * The master a target should carry when no layers are declared. A storefront
+ * target (kind: storefront, no layers, no ruleset) carries kit/masters/publico.mdc.
+ * With --bundle the bundle's kind decides. Without it, a live ZENKIT.mdc that is
+ * byte-equal to the public text is the storefront signal.
+ */
+async function expectedMasterPath(argv, dstDir, targetRoot) {
+  const bi = argv.indexOf("--bundle");
+  const bundleName = bi === -1 ? null : argv[bi + 1];
+  const claudeMd = await fs.readFile(path.join(targetRoot, ".claude", "CLAUDE.md"), "utf8").catch(() => "");
+  const rulesetAppend = claudeMd.includes("## Ruleset global (NexusCore v") ? "installed" : "";
+  if (bundleName) {
+    const bundleMeta = resolveBundle(bundleName, await loadBundleFiles());
+    return masterFile({ bundleMeta, loadedLayers: [], rulesetAppend });
+  }
+  // No bundle named: the live copy decides. Byte-equal public text means a storefront install.
+  const publicPath = masterFile({ bundleMeta: { kind: "storefront" }, loadedLayers: [], rulesetAppend });
+  const live = await fs.readFile(path.join(dstDir, "ZENKIT.mdc"), "utf8").catch(() => null);
+  const publicText = await fs.readFile(publicPath, "utf8");
+  const isPublic = !rulesetAppend && live !== null && norm(applySlots(live)) === norm(applySlots(publicText));
+  return isPublic ? publicPath : masterFile({});
+}
+
 async function checkRuleDrift(argv) {
   const i = argv.indexOf("--drift");
   if (i === -1) return;
@@ -349,7 +372,7 @@ async function checkRuleDrift(argv) {
     // Without declared layers the reference is the public core: core rules plus the
     // master with its slot markers rendered (applySlots). The live ZENKIT.mdc is
     // compared like any other rule, never used as its own reference.
-    expectedMaster = applySlots(await fs.readFile(path.join(ROOT, "kit", "rules", "ZENKIT.mdc"), "utf8"));
+    expectedMaster = applySlots(await fs.readFile(await expectedMasterPath(argv, dstDir, targetRoot), "utf8"));
     // Core rules must be installed; a module rule shows up only when a layer turns its module on.
     missing = srcFiles.filter((f) => !dstFiles.includes(f));
     const extraCandidates = dstFiles.filter((f) => !sources.has(f));
@@ -363,7 +386,7 @@ async function checkRuleDrift(argv) {
     for (const f of dstFiles.filter((f) => sources.has(f))) {
       const src = await fs.readFile(sources.get(f).file, "utf8");
       // The master rule is installed rendered (slot markers removed, core defaults kept).
-      const a = norm(f === "ZENKIT.mdc" ? applySlots(src) : src);
+      const a = norm(f === "ZENKIT.mdc" ? expectedMaster : src);
       const b = norm(await fs.readFile(path.join(dstDir, f), "utf8"));
       if (a !== b) differ.push(f);
     }
@@ -515,6 +538,7 @@ async function main() {
     "NOTICE",
     "THIRD-PARTY-NOTICES.md",
     "kit/bundles/kit-lite.yaml",
+    "kit/masters/publico.mdc",
     "scripts/cli.mjs",
   ]) {
     if (await exists(path.join(ROOT, rel))) ok(`${rel} presente`);
